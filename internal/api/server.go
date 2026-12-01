@@ -483,7 +483,9 @@ type CreateRequest struct {
 	Clone  bool     `json:"clone"`
 	Kits   []string `json:"kits"`
 	Model  string   `json:"model"`
-	Effort string   `json:"effort"`
+	// Effort is nil from clients made before the choice existed, which
+	// start with the agent's default and leave the remembered pick alone.
+	Effort *string  `json:"effort"`
 	MCPs   []string `json:"mcps"`
 }
 
@@ -518,7 +520,10 @@ func (s *Server) startSandbox(req CreateRequest) (SandboxView, error) {
 	}
 	p := &m.projects[i]
 	creq := core.CreateRequest{Agent: req.Agent, Source: req.Source, Value: req.Value, Task: req.Task, Clone: req.Clone,
-		Kits: req.Kits, Model: req.Model, Effort: req.Effort, MCPs: req.MCPs, RememberMCPs: true}
+		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: true}
+	if req.Effort != nil {
+		creq.Effort, creq.RememberEffort = *req.Effort, true
+	}
 	taken := func(name string) bool {
 		_, listed := m.live[name]
 		_, recorded := m.recs[name]
@@ -561,9 +566,9 @@ func checkCreate(req *CreateRequest) error {
 	}
 	efforts := core.EffortsFor(req.Agent, req.Model)
 	if len(efforts) == 0 {
-		req.Effort = ""
-	} else if !slices.ContainsFunc(efforts, func(e core.Effort) bool { return e.ID == req.Effort }) {
-		return fail(http.StatusBadRequest, "%q isn't a reasoning level %s offers with the %s model", req.Effort,
+		req.Effort = nil
+	} else if req.Effort != nil && !slices.ContainsFunc(efforts, func(e core.Effort) bool { return e.ID == *req.Effort }) {
+		return fail(http.StatusBadRequest, "%q isn't a reasoning level %s offers with the %s model", *req.Effort,
 			core.AgentLabel(req.Agent), core.ModelLabel(req.Agent, req.Model))
 	}
 	var kits []string

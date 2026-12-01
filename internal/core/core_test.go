@@ -145,7 +145,7 @@ func TestEfforts(t *testing.T) {
 func TestCreateRunsTheWholeChain(t *testing.T) {
 	s, mock, p := newTestService(t, nil)
 	rec, steps, err := s.Create(&p, CreateRequest{Agent: "codex", Source: "pr", Value: "#12", Clone: true,
-		Model: "luna", Effort: "max", MCPs: []string{"notion"}, RememberMCPs: true}, nil)
+		Model: "luna", Effort: "max", RememberEffort: true, MCPs: []string{"notion"}, RememberMCPs: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,6 +172,24 @@ func TestCreateRunsTheWholeChain(t *testing.T) {
 	recs, _ := s.Store.Sandboxes()
 	if len(recs) != 1 || recs[0].Branch != "pr/12" {
 		t.Fatalf("stored = %+v", recs)
+	}
+}
+
+func TestCreateRemembersEffortOnlyWhenAsked(t *testing.T) {
+	s, _, p := newTestService(t, nil)
+	if _, _, err := s.Create(&p, CreateRequest{Agent: "claude", Source: "branch", Value: "a", Effort: "high", RememberEffort: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := s.Create(&p, CreateRequest{Agent: "claude", Source: "branch", Value: "b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ClaudeEffort != "" {
+		t.Fatalf("a request without a level should start at Default, got %q", rec.ClaudeEffort)
+	}
+	ps, _ := s.Store.Projects()
+	if p.ClaudeEffort != "high" || ps[0].ClaudeEffort != "high" {
+		t.Fatalf("a request that doesn't remember should keep the pick: %q %q", p.ClaudeEffort, ps[0].ClaudeEffort)
 	}
 }
 

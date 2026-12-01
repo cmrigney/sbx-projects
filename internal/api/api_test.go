@@ -259,6 +259,16 @@ func TestCreateRunsThroughToTheAgent(t *testing.T) {
 			}
 		}
 	}
+	// A client from before the choice sends no level: it gets Default
+	// and leaves the remembered pick alone.
+	var old SandboxView
+	if st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"claude","source":"branch","value":"old-client","model":"opus"}`, &old); st != http.StatusAccepted || old.Effort != "" {
+		t.Fatalf("old client create: %d %+v", st, old)
+	}
+	f.do(t, "GET", "/v1/options?project=1", "", &opts)
+	if opts.Defaults.Efforts["claude"] != "xhigh" {
+		t.Fatalf("an old client should not reset the remembered level: %+v", opts.Defaults.Efforts)
+	}
 	if st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"codex","source":"branch","model":"luna","effort":"ultra"}`, nil); st != 400 {
 		t.Fatalf("luna has no ultra: %d", st)
 	}

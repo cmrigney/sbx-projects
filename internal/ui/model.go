@@ -903,7 +903,7 @@ func (m *Model) create(f *newForm) tea.Cmd {
 		req.Model = f.model
 	}
 	if len(f.effortChoices()) > 0 {
-		req.Effort = f.fitEffort()
+		req.Effort, req.RememberEffort = f.fitEffort(), true
 	}
 	rec, steps, err := m.svc.Create(p, req, func(name string) bool {
 		_, live := m.live[name]

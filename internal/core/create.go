@@ -27,6 +27,10 @@ type CreateRequest struct {
 	// Effort is the agent's reasoning level; empty keeps its default. A
 	// level the model doesn't offer is dropped.
 	Effort string
+	// RememberEffort makes Effort the project's pick for its next sandbox
+	// with the agent. A client that doesn't offer the choice leaves it
+	// unset, so its sandboxes don't reset the pick to Default.
+	RememberEffort bool
 	// MCPs are passed to sbx run as --static-mcp.
 	MCPs []string
 	// RememberMCPs makes MCPs the project's pick for its next sandbox.
@@ -69,7 +73,7 @@ func (s *Service) Create(p *store.Project, r CreateRequest, taken func(string) b
 			warn(s.Store.SetClaudeModel(p.ID, r.Model), "remember the Claude model", "project", p.Name)
 		}
 		rec.ClaudeEffort = FitEffort(r.Agent, r.Model, r.Effort)
-		if rec.ClaudeEffort != p.ClaudeEffort {
+		if r.RememberEffort && rec.ClaudeEffort != p.ClaudeEffort {
 			p.ClaudeEffort = rec.ClaudeEffort
 			warn(s.Store.SetClaudeEffort(p.ID, rec.ClaudeEffort), "remember the Claude reasoning level", "project", p.Name)
 		}
@@ -80,7 +84,7 @@ func (s *Service) Create(p *store.Project, r CreateRequest, taken func(string) b
 			warn(s.Store.SetCodexModel(p.ID, r.Model), "remember the Codex model", "project", p.Name)
 		}
 		rec.CodexEffort = FitEffort(r.Agent, r.Model, r.Effort)
-		if rec.CodexEffort != p.CodexEffort {
+		if r.RememberEffort && rec.CodexEffort != p.CodexEffort {
 			p.CodexEffort = rec.CodexEffort
 			warn(s.Store.SetCodexEffort(p.ID, rec.CodexEffort), "remember the Codex reasoning level", "project", p.Name)
 		}
