@@ -119,3 +119,85 @@ func PickedModel(agentName, id string) string {
 	}
 	return id
 }
+
+// Effort is one choice for an agent's reasoning level. An empty ID leaves
+// the choice to the agent, whose default can differ by model.
+type Effort struct {
+	ID, Label string
+}
+
+var (
+	effortDefault = Effort{"", "Default"}
+	effortLow     = Effort{"low", "Low"}
+	effortMedium  = Effort{"medium", "Medium"}
+	effortHigh    = Effort{"high", "High"}
+	effortXHigh   = Effort{"xhigh", "Extra high"}
+	effortMax     = Effort{"max", "Max"}
+	effortUltra   = Effort{"ultra", "Ultra"}
+)
+
+// ClaudeEfforts are Claude Code's --effort levels, the same for every model.
+var ClaudeEfforts = []Effort{effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax}
+
+// codexEfforts are the model_reasoning_effort levels each Codex family's
+// latest model supports, from "codex debug models". Codex passes any value
+// through to the API, so a level the model lacks would fail its first turn.
+var codexEfforts = map[string][]Effort{
+	"astra": {effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax, effortUltra},
+	"sol":   {effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax, effortUltra},
+	"terra": {effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax, effortUltra},
+	"luna":  {effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax},
+}
+
+// codexCommonEfforts are the levels every Codex family supports, offered
+// when the model is Codex's default or isn't in a known family.
+var codexCommonEfforts = []Effort{effortDefault, effortLow, effortMedium, effortHigh, effortXHigh, effortMax}
+
+// EffortsFor lists the reasoning levels an agent offers with a model pick,
+// or nil when it has no choice.
+func EffortsFor(agentName, model string) []Effort {
+	switch agentName {
+	case "claude":
+		return ClaudeEfforts
+	case "codex":
+		if e, ok := codexEfforts[codexFamily(model)]; ok {
+			return e
+		}
+		return codexCommonEfforts
+	}
+	return nil
+}
+
+// FitEffort is the effort if the model offers it, or "" (the agent's
+// default) when it doesn't, such as Ultra after switching to Luna.
+func FitEffort(agentName, model, effort string) string {
+	for _, e := range EffortsFor(agentName, model) {
+		if e.ID == effort {
+			return effort
+		}
+	}
+	return ""
+}
+
+// EffortLabel is the reasoning level's name in the UI, or its ID when it
+// isn't one of the agent's choices.
+func EffortLabel(agentName, model, id string) string {
+	for _, e := range EffortsFor(agentName, model) {
+		if e.ID == id {
+			return e.Label
+		}
+	}
+	return id
+}
+
+// SandboxEffort is the reasoning level a sandbox's agent starts with. It
+// is dropped when the sandbox's model no longer offers it.
+func SandboxEffort(rec *store.Sandbox) string {
+	switch rec.Agent {
+	case "claude":
+		return FitEffort("claude", rec.ClaudeModel, rec.ClaudeEffort)
+	case "codex":
+		return FitEffort("codex", rec.CodexModel, rec.CodexEffort)
+	}
+	return ""
+}

@@ -48,7 +48,7 @@ When `gh` is installed, press `g` instead of `y` to also publish a new project t
 ## Your first sandbox
 
 1. Select a project and press `n` to create a sandbox.
-2. Choose your agent and a branch or pull request. Use `Tab` to move between fields and the arrow keys to choose options. Expand the model, kits, and MCP summary with `Space` if you want to customize them.
+2. Choose your agent and a branch or pull request. Use `Tab` to move between fields and the arrow keys to choose options. Expand the model, reasoning, kits, and MCP summary with `Space` if you want to customize them.
 3. Press `Enter` to create the sandbox and start the agent.
 4. Select the sandbox and press `Enter` to attach. To return to the dashboard, press **Ctrl+B, release, then d**. The agent keeps running.
 5. Back in the dashboard, press `t` to read the latest reply, or `i` to send another instruction.
@@ -106,7 +106,9 @@ An orange **●** and bold sandbox title mean there’s an unread reply. Read it
 
 **Agent model.** When the agent is Claude Code or Codex, the New sandbox form has a Model row. Claude offers Default, Opus, Sonnet and Haiku; Codex offers Default, Astra, Sol, Terra and Luna, each started with the newest model in that family. The agent starts with `--model` set to that choice, and keeps it whenever it starts or resumes; Default passes no flag. The form remembers the last model picked for each agent in the project.
 
-**Folded rows.** The New sandbox form folds the Model, Kits and MCP servers rows into one line that sums up what the sandbox will get (for example "Opus model · 2 kits · notion"). Tab to it and press space, or click it, to show the rows.
+**Reasoning level.** Below Model is a Reasoning row. Claude Code offers Default, Low, Medium, High, Extra high and Max, passed as `--effort`. Codex offers the levels the picked model supports, passed as `-c model_reasoning_effort=…`: Astra, Sol and Terra go up to Ultra, while Luna and Codex's default model stop at Max. A remembered level the picked model lacks shows and starts as Default, and comes back when you pick a model that has it. Default passes no flag. Like the model, the level stays with the sandbox whenever its agent starts or resumes, and the form remembers the last level picked for each agent in the project.
+
+**Folded rows.** The New sandbox form folds the Model, Reasoning, Kits and MCP servers rows into one line that sums up what the sandbox will get (for example "Opus model · High reasoning · 2 kits · notion"). Tab to it and press space, or click it, to show the rows.
 
 **Open in editor.** `e` opens the project in your IDE. It uses `$SBX_PROJECTS_EDITOR` if it's set (for example `export SBX_PROJECTS_EDITOR="code -n"`). Otherwise it uses the first IDE launcher it finds on `PATH` (`cursor`, `code`, `zed`, `windsurf`, `goland`, `idea`, `subl`). On macOS it also checks for those apps in `/Applications` and opens them with `open -a`. If no IDE turns up, it uses `$VISUAL` or `$EDITOR` in the terminal, and then the system file opener.
 
@@ -261,6 +263,6 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `POST …/messages` `{"text"}` | Type a message into the agent's session. As `multipart/form-data`, a `text` field and `file` parts (up to 20 files, 100 MB in all) are copied into the sandbox first, and the message gets their paths there |
 | `POST …/pr`, `…/stop`, `…/resume`, `…/checkout`; `DELETE /v1/sandboxes/{name}` | The TUI's actions. They answer at once with the sandbox busy; the outcome arrives as an `action` event |
 | `POST /v1/sandboxes` | Create a sandbox, as the New sandbox form does |
-| `GET /v1/options?project=ID` | Agents, models, MCP servers and the project's defaults for that form |
+| `GET /v1/options?project=ID` | Agents, models, reasoning levels, MCP servers and the project's defaults for that form |
 | `POST /v1/projects` `{"name", "cloneUrl", "publish", "task"}` | Start a project in the projects folder, empty or cloned, and its first sandbox when there's a task. It answers once the project exists. Devices only name the project, never a path |
 | `GET /v1/project-options` | Where new projects go, and whether `gh` on the Mac can publish them |

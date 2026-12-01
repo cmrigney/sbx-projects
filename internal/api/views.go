@@ -58,8 +58,11 @@ type SandboxView struct {
 	AgentLabel string `json:"agentLabel"`
 	Model      string `json:"model,omitempty"`
 	ModelLabel string `json:"modelLabel,omitempty"`
-	Clone      bool   `json:"clone"`
-	Source     string `json:"source"`
+	// Effort is the agent's reasoning level; empty is the agent's default.
+	Effort      string `json:"effort,omitempty"`
+	EffortLabel string `json:"effortLabel,omitempty"`
+	Clone       bool   `json:"clone"`
+	Source      string `json:"source"`
 
 	Running bool `json:"running"`
 	AgentUp bool `json:"agentUp"`
@@ -115,6 +118,9 @@ func sandboxView(it item) SandboxView {
 	}
 	if m := core.SandboxModel(rec); m != "" {
 		v.Model, v.ModelLabel = m, core.ModelLabel(rec.Agent, m)
+	}
+	if e := core.SandboxEffort(rec); e != "" {
+		v.Effort, v.EffortLabel = e, core.EffortLabel(rec.Agent, core.SandboxModel(rec), e)
 	}
 	for _, p := range it.live.Ports {
 		v.Ports = append(v.Ports, PortView{HostIP: p.HostIP, HostPort: p.HostPort, SandboxPort: p.SandboxPort, Protocol: p.Protocol})
@@ -251,6 +257,14 @@ type AgentView struct {
 type ModelView struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// Efforts are the reasoning levels the agent offers with this model,
+	// starting with Default (""); empty when it has no choice.
+	Efforts []EffortView `json:"efforts"`
+}
+
+type EffortView struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 
 type MCPServerView struct {
@@ -269,6 +283,10 @@ type DefaultsView struct {
 	MCPs  []string `json:"mcps"`
 	// Models is the model last picked for each agent that has a choice.
 	Models map[string]string `json:"models"`
+	// Efforts is the reasoning level last picked for each agent that has a
+	// choice. It may be one the agent's default model lacks; the form
+	// shows Default then.
+	Efforts map[string]string `json:"efforts"`
 }
 
 func stateName(s agent.State) string {

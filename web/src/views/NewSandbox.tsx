@@ -5,7 +5,7 @@ import { Icon, Sheet, back, go } from "../components";
 
 /**
  * The TUI's New sandbox form. It starts with what the project remembers:
- * its kits, and the model and MCP servers last picked.
+ * its kits, and the model, reasoning level and MCP servers last picked.
  */
 export function NewSandbox({ project }: { project?: number }) {
   const { projects, client, create } = useApp();
@@ -18,6 +18,7 @@ export function NewSandbox({ project }: { project?: number }) {
   const [clone, setClone] = useState(true);
   const [agent, setAgent] = useState("claude");
   const [models, setModels] = useState<Record<string, string>>({});
+  const [efforts, setEfforts] = useState<Record<string, string>>({});
   const [kits, setKits] = useState<string[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [newKit, setNewKit] = useState("");
@@ -40,6 +41,7 @@ export function NewSandbox({ project }: { project?: number }) {
         setOptions(o);
         setAgent(o.defaults.agent);
         setModels(o.defaults.models);
+        setEfforts(o.defaults.efforts ?? {});
         setClone(o.defaults.clone);
         setKits(o.defaults.kits);
         setPicked(new Set(o.defaults.kits));
@@ -53,6 +55,11 @@ export function NewSandbox({ project }: { project?: number }) {
   }, [client, projectId]);
 
   const agentOption = options?.agents.find((a) => a.id === agent);
+  const modelOption = agentOption?.models.find((m) => m.id === (models[agent] ?? "")) ?? agentOption?.models[0];
+  const effortChoices = modelOption?.efforts ?? [];
+  // A remembered level the picked model lacks (Ultra on Luna) shows and
+  // starts as Default, but comes back when a model that has it is picked.
+  const effort = effortChoices.some((e) => e.id === efforts[agent]) ? efforts[agent] : "";
   // As in the TUI, only a pull request needs the field filled in.
   const canCreate = !creating && options !== null && (source !== "pr" || value.trim() !== "");
   const close = () => back({ page: "list" });
@@ -86,6 +93,7 @@ export function NewSandbox({ project }: { project?: number }) {
         clone: source === "pr" || clone,
         kits: kits.filter((k) => picked.has(k)),
         model: agentOption?.models.length ? (models[agent] ?? "") : "",
+        effort: effortChoices.length ? effort : "",
         mcps: (options.mcpServers ?? []).map((m) => m.name).filter((n) => mcps.has(n)),
       });
       go({ page: "sandbox", name: s.name }, true);
@@ -188,6 +196,16 @@ export function NewSandbox({ project }: { project?: number }) {
                     <select value={models[agent] ?? ""} onChange={(e) => setModels({ ...models, [agent]: e.target.value })}>
                       {agentOption.models.map((m) => (
                         <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {effortChoices.length > 0 && (
+                  <label className="field">
+                    <span>Reasoning</span>
+                    <select value={effort} onChange={(e) => setEfforts({ ...efforts, [agent]: e.target.value })}>
+                      {effortChoices.map((e) => (
+                        <option key={e.id} value={e.id}>{e.label}</option>
                       ))}
                     </select>
                   </label>

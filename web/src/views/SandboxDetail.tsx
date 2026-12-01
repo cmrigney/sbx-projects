@@ -429,6 +429,7 @@ function ChangesTab({ s, detail }: { s: Sandbox; detail: Detail | null }) {
 function SetupTab({ s, detail }: { s: Sandbox; detail: Detail | null }) {
   const rows: [string, string][] = [["agent", s.agentLabel]];
   if (s.modelLabel) rows.push(["model", s.modelLabel]);
+  if (s.effortLabel) rows.push(["reasoning", s.effortLabel]);
   rows.push(["workspace", s.clone ? "private clone" : "your working tree"]);
   if (s.branch) rows.push(["branch", s.branch]);
   rows.push(["kits", s.kits.length ? s.kits.join("\n") : "none"]);

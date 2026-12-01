@@ -145,10 +145,10 @@ func TestStartScriptPassesSettingsOnlyToClaude(t *testing.T) {
 	if !strings.Contains(StartScript(StartOptions{Agent: "claude"}), "--settings") {
 		t.Fatal("claude launch must load the hook settings")
 	}
-	if strings.Contains(runScript("codex", false, ""), "--settings") {
+	if strings.Contains(runScript("codex", false, "", ""), "--settings") {
 		t.Fatal("codex does not understand --settings")
 	}
-	codex := runScript("codex", true, "")
+	codex := runScript("codex", true, "", "")
 	for _, want := range []string{"args+=(-c 'hooks={", "--dangerously-bypass-hook-trust", "resume --last"} {
 		if !strings.Contains(codex, want) {
 			t.Fatalf("codex launch is missing %q:\n%s", want, codex)
@@ -157,31 +157,47 @@ func TestStartScriptPassesSettingsOnlyToClaude(t *testing.T) {
 	if strings.Index(codex, "-c 'hooks=") > strings.Index(codex, "resume --last") {
 		t.Fatal("a flag must come first or sbx's start-agent drops Codex's default flags")
 	}
-	if strings.Contains(runScript("claude", false, ""), "--model") {
+	if strings.Contains(runScript("claude", false, "", ""), "--model") {
 		t.Fatal("no model set must leave the choice to Claude Code")
 	}
 	if !strings.Contains(StartScript(StartOptions{Agent: "claude", Model: "opus"}), "args+=(--model 'opus')") {
 		t.Fatal("claude launch must pass the project's model")
 	}
-	if !strings.Contains(runScript("codex", false, "gpt-6.1-sol"), "args+=(--model 'gpt-6.1-sol')") {
+	if !strings.Contains(runScript("codex", false, "gpt-6.1-sol", ""), "args+=(--model 'gpt-6.1-sol')") {
 		t.Fatal("codex launch must pass the project's model")
 	}
-	if strings.Contains(runScript("gemini", false, "gpt-6.1-sol"), "--model") {
+	if strings.Contains(runScript("gemini", false, "gpt-6.1-sol", ""), "--model") {
 		t.Fatal("models must not reach unsupported agents")
 	}
-	if !strings.Contains(runScript("claude", false, ""), "claude update") {
+	if !strings.Contains(StartScript(StartOptions{Agent: "claude", Effort: "xhigh"}), "args+=(--effort 'xhigh')") {
+		t.Fatal("claude launch must pass the reasoning level")
+	}
+	codexEffort := runScript("codex", true, "gpt-6.2-sol", "ultra")
+	if !strings.Contains(codexEffort, "args+=(-c 'model_reasoning_effort=ultra')") {
+		t.Fatalf("codex launch must pass the reasoning level:\n%s", codexEffort)
+	}
+	if strings.Index(codexEffort, "model_reasoning_effort") > strings.Index(codexEffort, "resume --last") {
+		t.Fatal("the reasoning level must come before resume")
+	}
+	if strings.Contains(runScript("claude", false, "", ""), "--effort") || strings.Contains(runScript("codex", false, "", ""), "model_reasoning_effort") {
+		t.Fatal("no reasoning level set must leave the choice to the agent")
+	}
+	if strings.Contains(runScript("gemini", false, "", "high"), "high") {
+		t.Fatal("reasoning levels must not reach unsupported agents")
+	}
+	if !strings.Contains(runScript("claude", false, "", ""), "claude update") {
 		t.Fatal("claude launch must update Claude Code so model aliases resolve to the latest models")
 	}
-	if !strings.Contains(runScript("codex", false, ""), "codex update") {
+	if !strings.Contains(runScript("codex", false, "", ""), "codex update") {
 		t.Fatal("codex launch must update Codex so its default model is current")
 	}
-	if strings.Contains(runScript("codex", false, ""), "claude update") {
+	if strings.Contains(runScript("codex", false, "", ""), "claude update") {
 		t.Fatal("only claude launches update Claude Code")
 	}
-	if strings.Contains(runScript("gemini", false, ""), " update ") {
+	if strings.Contains(runScript("gemini", false, "", ""), " update ") {
 		t.Fatal("agents without an update step must not run one")
 	}
-	if !strings.Contains(runScript("claude", true, ""), "--continue") {
+	if !strings.Contains(runScript("claude", true, "", ""), "--continue") {
 		t.Fatal("resuming claude should continue the last conversation")
 	}
 }
@@ -197,10 +213,10 @@ func TestAttachForcesUTF8AndTruecolor(t *testing.T) {
 	if !strings.Contains(script, "-T RGB") || !strings.Contains(script, "COLORTERM") {
 		t.Fatalf("attach must declare RGB when the host terminal is truecolor: %v", argv)
 	}
-	if !strings.Contains(runScript("claude", false, ""), "export COLORTERM=truecolor") {
+	if !strings.Contains(runScript("claude", false, "", ""), "export COLORTERM=truecolor") {
 		t.Fatal("agents must be told they can emit 24-bit colour")
 	}
-	if !strings.Contains(runScript("claude", false, ""), "CLAUDE_CODE_TMUX_TRUECOLOR=1") {
+	if !strings.Contains(runScript("claude", false, "", ""), "CLAUDE_CODE_TMUX_TRUECOLOR=1") {
 		t.Fatal("Claude Code clamps to 256 colours inside tmux without the opt-out")
 	}
 }
@@ -282,7 +298,7 @@ func TestRunScriptRecordsTheAgentsExitCode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "fakeagent"), []byte("#!/bin/sh\nexit 7\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := strings.ReplaceAll(runScript("fakeagent", false, ""), "/usr/local/lib/sandbox/start-agent", filepath.Join(bin, "missing"))
+	script := strings.ReplaceAll(runScript("fakeagent", false, "", ""), "/usr/local/lib/sandbox/start-agent", filepath.Join(bin, "missing"))
 	cmd := exec.Command("bash", "-c", script)
 	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"))
 	if out, err := cmd.CombinedOutput(); err != nil {

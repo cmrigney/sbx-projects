@@ -37,6 +37,9 @@ type Project struct {
 	ClaudeModel string
 	// CodexModel is the model last picked for a Codex sandbox in the project.
 	CodexModel string
+	// ClaudeEffort and CodexEffort are the reasoning levels last picked
+	// for a Claude or Codex sandbox in the project.
+	ClaudeEffort, CodexEffort string
 	// MCPs are the MCP servers last picked for a sandbox in the project,
 	// which the New sandbox form starts with.
 	MCPs      []string
@@ -55,6 +58,9 @@ type Sandbox struct {
 	ClaudeModel string
 	// CodexModel is passed to Codex as --model; empty keeps its default.
 	CodexModel string
+	// ClaudeEffort is passed to Claude Code as --effort, and CodexEffort to
+	// Codex as model_reasoning_effort; empty keeps the agent's default.
+	ClaudeEffort, CodexEffort string
 	// MCPs are the MCP servers passed to sbx run as --static-mcp.
 	MCPs []string
 	// Source is how the sandbox started: "branch", "pr", "repo" or "adopted".
@@ -84,6 +90,8 @@ CREATE TABLE IF NOT EXISTS projects (
 	kits           TEXT NOT NULL DEFAULT '',
 	claude_model   TEXT NOT NULL DEFAULT '',
 	codex_model    TEXT NOT NULL DEFAULT '',
+	claude_effort  TEXT NOT NULL DEFAULT '',
+	codex_effort   TEXT NOT NULL DEFAULT '',
 	mcps           TEXT NOT NULL DEFAULT '',
 	created_at     INTEGER NOT NULL
 );
@@ -97,6 +105,8 @@ CREATE TABLE IF NOT EXISTS sandboxes (
 	kits       TEXT NOT NULL DEFAULT '',
 	claude_model TEXT NOT NULL DEFAULT '',
 	codex_model  TEXT NOT NULL DEFAULT '',
+	claude_effort TEXT NOT NULL DEFAULT '',
+	codex_effort  TEXT NOT NULL DEFAULT '',
 	mcps       TEXT NOT NULL DEFAULT '',
 	source     TEXT NOT NULL DEFAULT 'adopted',
 	created_at INTEGER NOT NULL,
@@ -119,6 +129,10 @@ var columns = []struct{ table, name, def, backfill string }{
 	{"sandboxes", "codex_model", "TEXT NOT NULL DEFAULT ''", ""},
 	{"projects", "mcps", "TEXT NOT NULL DEFAULT ''", ""},
 	{"sandboxes", "mcps", "TEXT NOT NULL DEFAULT ''", ""},
+	{"projects", "claude_effort", "TEXT NOT NULL DEFAULT ''", ""},
+	{"sandboxes", "claude_effort", "TEXT NOT NULL DEFAULT ''", ""},
+	{"projects", "codex_effort", "TEXT NOT NULL DEFAULT ''", ""},
+	{"sandboxes", "codex_effort", "TEXT NOT NULL DEFAULT ''", ""},
 	// Replies from before unread tracking existed count as read.
 	{"sandboxes", "seen_at", "INTEGER NOT NULL DEFAULT 0", `UPDATE sandboxes SET seen_at = probed_at`},
 }
@@ -182,7 +196,7 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Projects() ([]Project, error) {
-	rows, err := s.db.Query(`SELECT id, name, path, remote, default_branch, layout, kits, claude_model, codex_model, mcps, created_at FROM projects ORDER BY name COLLATE NOCASE`)
+	rows, err := s.db.Query(`SELECT id, name, path, remote, default_branch, layout, kits, claude_model, codex_model, claude_effort, codex_effort, mcps, created_at FROM projects ORDER BY name COLLATE NOCASE`)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +206,7 @@ func (s *Store) Projects() ([]Project, error) {
 		var p Project
 		var kits, mcps string
 		var created int64
-		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Remote, &p.DefaultBranch, &p.Layout, &kits, &p.ClaudeModel, &p.CodexModel, &mcps, &created); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Remote, &p.DefaultBranch, &p.Layout, &kits, &p.ClaudeModel, &p.CodexModel, &p.ClaudeEffort, &p.CodexEffort, &mcps, &created); err != nil {
 			return nil, err
 		}
 		p.Kits = splitLines(kits)
@@ -213,8 +227,8 @@ func (s *Store) AddProject(p Project) (Project, error) {
 		p.DefaultBranch = "main"
 	}
 	p.CreatedAt = time.Now()
-	res, err := s.db.Exec(`INSERT INTO projects (name, path, remote, default_branch, layout, kits, claude_model, codex_model, mcps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(path) DO NOTHING`, p.Name, p.Path, p.Remote, p.DefaultBranch, p.Layout, joinLines(p.Kits), p.ClaudeModel, p.CodexModel, joinLines(p.MCPs), p.CreatedAt.Unix())
+	res, err := s.db.Exec(`INSERT INTO projects (name, path, remote, default_branch, layout, kits, claude_model, codex_model, claude_effort, codex_effort, mcps, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO NOTHING`, p.Name, p.Path, p.Remote, p.DefaultBranch, p.Layout, joinLines(p.Kits), p.ClaudeModel, p.CodexModel, p.ClaudeEffort, p.CodexEffort, joinLines(p.MCPs), p.CreatedAt.Unix())
 	if err != nil {
 		return p, err
 	}
@@ -252,6 +266,16 @@ func (s *Store) SetCodexModel(projectID int64, model string) error {
 	return err
 }
 
+func (s *Store) SetClaudeEffort(projectID int64, effort string) error {
+	_, err := s.db.Exec(`UPDATE projects SET claude_effort = ? WHERE id = ?`, effort, projectID)
+	return err
+}
+
+func (s *Store) SetCodexEffort(projectID int64, effort string) error {
+	_, err := s.db.Exec(`UPDATE projects SET codex_effort = ? WHERE id = ?`, effort, projectID)
+	return err
+}
+
 func (s *Store) SetMCPs(projectID int64, mcps []string) error {
 	_, err := s.db.Exec(`UPDATE projects SET mcps = ? WHERE id = ?`, joinLines(mcps), projectID)
 	return err
@@ -265,7 +289,7 @@ func (s *Store) RemoveProject(projectID int64) error {
 }
 
 func (s *Store) Sandboxes() ([]Sandbox, error) {
-	rows, err := s.db.Query(`SELECT name, project_id, title, branch, agent, clone, kits, claude_model, codex_model, mcps, source, created_at, last_probe, probed_at, seen_at FROM sandboxes ORDER BY created_at DESC`)
+	rows, err := s.db.Query(`SELECT name, project_id, title, branch, agent, clone, kits, claude_model, codex_model, claude_effort, codex_effort, mcps, source, created_at, last_probe, probed_at, seen_at FROM sandboxes ORDER BY created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +300,7 @@ func (s *Store) Sandboxes() ([]Sandbox, error) {
 		var clone int
 		var kits, mcps string
 		var created, probed, seen int64
-		if err := rows.Scan(&sb.Name, &sb.ProjectID, &sb.Title, &sb.Branch, &sb.Agent, &clone, &kits, &sb.ClaudeModel, &sb.CodexModel, &mcps, &sb.Source, &created, &sb.LastProbe, &probed, &seen); err != nil {
+		if err := rows.Scan(&sb.Name, &sb.ProjectID, &sb.Title, &sb.Branch, &sb.Agent, &clone, &kits, &sb.ClaudeModel, &sb.CodexModel, &sb.ClaudeEffort, &sb.CodexEffort, &mcps, &sb.Source, &created, &sb.LastProbe, &probed, &seen); err != nil {
 			return nil, err
 		}
 		sb.Clone = clone == 1
@@ -300,11 +324,12 @@ func (s *Store) UpsertSandbox(sb Sandbox) error {
 	if sb.CreatedAt.IsZero() {
 		sb.CreatedAt = time.Now()
 	}
-	_, err := s.db.Exec(`INSERT INTO sandboxes (name, project_id, title, branch, agent, clone, kits, claude_model, codex_model, mcps, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := s.db.Exec(`INSERT INTO sandboxes (name, project_id, title, branch, agent, clone, kits, claude_model, codex_model, claude_effort, codex_effort, mcps, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET project_id = excluded.project_id, title = excluded.title, branch = excluded.branch,
 			agent = excluded.agent, clone = excluded.clone, kits = excluded.kits,
-			claude_model = excluded.claude_model, codex_model = excluded.codex_model, mcps = excluded.mcps, source = excluded.source`,
-		sb.Name, sb.ProjectID, sb.Title, sb.Branch, sb.Agent, boolInt(sb.Clone), joinLines(sb.Kits), sb.ClaudeModel, sb.CodexModel, joinLines(sb.MCPs), sb.Source, sb.CreatedAt.Unix())
+			claude_model = excluded.claude_model, codex_model = excluded.codex_model,
+			claude_effort = excluded.claude_effort, codex_effort = excluded.codex_effort, mcps = excluded.mcps, source = excluded.source`,
+		sb.Name, sb.ProjectID, sb.Title, sb.Branch, sb.Agent, boolInt(sb.Clone), joinLines(sb.Kits), sb.ClaudeModel, sb.CodexModel, sb.ClaudeEffort, sb.CodexEffort, joinLines(sb.MCPs), sb.Source, sb.CreatedAt.Unix())
 	return err
 }
 

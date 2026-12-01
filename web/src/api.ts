@@ -55,6 +55,9 @@ export interface Sandbox {
   agentLabel: string;
   model?: string;
   modelLabel?: string;
+  /** The agent's reasoning level; absent when it's the agent's default. */
+  effort?: string;
+  effortLabel?: string;
   clone: boolean;
   source: string;
   running: boolean;
@@ -101,10 +104,25 @@ export interface Diff {
 }
 
 export interface Options {
-  agents: { id: string; label: string; models: { id: string; label: string }[]; reportsActivity: boolean }[];
+  agents: { id: string; label: string; models: ModelOption[]; reportsActivity: boolean }[];
   mcpServers: { name: string; ready: boolean; status: string; detail?: string; nextStep?: string }[] | null;
   mcpError?: string;
-  defaults: { agent: string; clone: boolean; kits: string[]; mcps: string[]; models: Record<string, string> };
+  defaults: {
+    agent: string;
+    clone: boolean;
+    kits: string[];
+    mcps: string[];
+    models: Record<string, string>;
+    /** The last reasoning level per agent, which the picked model may not offer. */
+    efforts?: Record<string, string>;
+  };
+}
+
+export interface ModelOption {
+  id: string;
+  label: string;
+  /** The reasoning levels offered with this model, Default ("") first; empty when there's no choice. */
+  efforts?: { id: string; label: string }[];
 }
 
 export interface CreateRequest {
@@ -116,6 +134,7 @@ export interface CreateRequest {
   clone: boolean;
   kits: string[];
   model: string;
+  effort: string;
   mcps: string[];
 }
 

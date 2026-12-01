@@ -34,7 +34,8 @@ func (s *Service) startSandbox(name string) Step {
 // agent's session is already up.
 func (s *Service) StartAgent(rec *store.Sandbox, prompt string, resume bool) Step {
 	be, name := s.Backend, rec.Name
-	script := agent.StartScript(agent.StartOptions{Agent: rec.Agent, Prompt: prompt, Resume: resume, Model: SandboxModel(rec)})
+	script := agent.StartScript(agent.StartOptions{Agent: rec.Agent, Prompt: prompt, Resume: resume, Model: SandboxModel(rec),
+		Effort: SandboxEffort(rec)})
 	return Step{Busy: "Starting the agent", Verb: "Starting the agent in", Run: func(ctx context.Context) (string, error) {
 		return be.Exec(ctx, name, script)
 	}}

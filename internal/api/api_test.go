@@ -235,8 +235,8 @@ func TestCreateRunsThroughToTheAgent(t *testing.T) {
 		t.Fatalf("a taken name should be numbered: %d %q after %q", st, again.Name, plain.Name)
 	}
 	var v SandboxView
-	st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"claude","source":"pr","value":"#12","model":"opus","mcps":["notion"]}`, &v)
-	if st != http.StatusAccepted || v.Name != "claude-pr-12" || !v.Busy || !v.Clone || v.ModelLabel != "Opus" {
+	st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"claude","source":"pr","value":"#12","model":"opus","effort":"xhigh","mcps":["notion"]}`, &v)
+	if st != http.StatusAccepted || v.Name != "claude-pr-12" || !v.Busy || !v.Clone || v.ModelLabel != "Opus" || v.EffortLabel != "Extra high" {
 		t.Fatalf("create: %d %+v", st, v)
 	}
 	got := f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-pr-12"].Running && !m["claude-pr-12"].Busy })
@@ -245,8 +245,26 @@ func TestCreateRunsThroughToTheAgent(t *testing.T) {
 	}
 	var opts OptionsView
 	f.do(t, "GET", "/v1/options?project=1", "", &opts)
-	if opts.Defaults.Models["claude"] != "opus" || strings.Join(opts.Defaults.MCPs, ",") != "notion" {
+	if opts.Defaults.Models["claude"] != "opus" || opts.Defaults.Efforts["claude"] != "xhigh" || strings.Join(opts.Defaults.MCPs, ",") != "notion" {
 		t.Fatalf("the project should remember the picks: %+v", opts.Defaults)
+	}
+	for _, a := range opts.Agents {
+		for _, mo := range a.Models {
+			hasUltra := slices.ContainsFunc(mo.Efforts, func(e EffortView) bool { return e.ID == "ultra" })
+			if a.ID == "codex" && hasUltra != (mo.ID == "sol" || mo.ID == "astra" || mo.ID == "terra") {
+				t.Errorf("codex %q efforts: %+v", mo.ID, mo.Efforts)
+			}
+			if len(mo.Efforts) == 0 || mo.Efforts[0].ID != "" {
+				t.Errorf("%s %q should offer Default first: %+v", a.ID, mo.ID, mo.Efforts)
+			}
+		}
+	}
+	if st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"codex","source":"branch","model":"luna","effort":"ultra"}`, nil); st != 400 {
+		t.Fatalf("luna has no ultra: %d", st)
+	}
+	var sh SandboxView
+	if st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"shell","source":"branch","value":"sh","effort":"high"}`, &sh); st != http.StatusAccepted || sh.Effort != "" {
+		t.Fatalf("a level for an agent without one is dropped: %d %+v", st, sh)
 	}
 }
 

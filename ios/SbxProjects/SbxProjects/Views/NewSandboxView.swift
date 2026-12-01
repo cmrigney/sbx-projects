@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The TUI's New sandbox form. It starts with what the project remembers:
-/// its kits, and the model and MCP servers last picked.
+/// its kits, and the model, reasoning level and MCP servers last picked.
 struct NewSandboxView: View {
     /// The project to start in; nil picks the first.
     var project: Int64? = nil
@@ -20,6 +20,7 @@ struct NewSandboxView: View {
     @State private var clone = true
     @State private var agent = "claude"
     @State private var models: [String: String] = [:]
+    @State private var efforts: [String: String] = [:]
     @State private var kits: [String] = []
     @State private var pickedKits: Set<String> = []
     @State private var newKit = ""
@@ -28,6 +29,19 @@ struct NewSandboxView: View {
     @State private var error: String?
 
     private var agentOption: Options.Agent? { options?.agents.first { $0.id == agent } }
+
+    private var effortChoices: [Options.Effort] {
+        guard let a = agentOption else { return [] }
+        let m = a.models.first { $0.id == models[agent] ?? "" } ?? a.models.first
+        return m?.efforts ?? []
+    }
+
+    /// A remembered level the picked model lacks (Ultra on Luna) shows and
+    /// starts as Default, but comes back when a model that has it is picked.
+    private var effort: String {
+        let e = efforts[agent] ?? ""
+        return effortChoices.contains { $0.id == e } ? e : ""
+    }
 
     private var canCreate: Bool {
         // As in the TUI, only a pull request needs the field filled in.
@@ -117,6 +131,11 @@ struct NewSandboxView: View {
                     ForEach(a.models) { Text($0.label).tag($0.id) }
                 }
             }
+            if !effortChoices.isEmpty {
+                Picker("Reasoning", selection: Binding(get: { effort }, set: { efforts[agent] = $0 })) {
+                    ForEach(effortChoices) { Text($0.label).tag($0.id) }
+                }
+            }
         }
     }
 
@@ -187,6 +206,7 @@ struct NewSandboxView: View {
             options = o
             agent = o.defaults.agent
             models = o.defaults.models
+            efforts = o.defaults.efforts ?? [:]
             clone = o.defaults.clone
             kits = o.defaults.kits
             pickedKits = Set(o.defaults.kits)
@@ -216,6 +236,7 @@ struct NewSandboxView: View {
             clone: source == "pr" || clone,
             kits: kits.filter(pickedKits.contains),
             model: hasModels ? models[agent] ?? "" : "",
+            effort: effortChoices.isEmpty ? "" : effort,
             mcps: servers.map(\.name).filter(mcps.contains))
         creating = true
         error = nil
