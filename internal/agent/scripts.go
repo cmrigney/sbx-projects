@@ -191,6 +191,9 @@ type StartOptions struct {
 	Resume bool
 	// Model is passed to Claude Code or Codex as --model.
 	Model string
+	// Effort is passed to Claude Code as --effort and to Codex as
+	// model_reasoning_effort.
+	Effort string
 }
 
 // StartScript installs tmux if needed, writes the hook files and starts the
@@ -220,7 +223,7 @@ fi
 	b.WriteString("chmod +x \"$D/hook.sh\"\n")
 	heredoc(&b, "$D/claude-settings.json", claudeSettings())
 	heredoc(&b, "$D/tmux.conf", tmuxConf)
-	heredoc(&b, "$D/run.sh", runScript(o.Agent, o.Resume, o.Model))
+	heredoc(&b, "$D/run.sh", runScript(o.Agent, o.Resume, o.Model, o.Effort))
 	b.WriteString("chmod +x \"$D/run.sh\"\n")
 	fmt.Fprintf(&b, "if tmux -L %s has-session -t %s 2>/dev/null; then echo already-running; exit 0; fi\n", tmuxSocket, session)
 	if o.Prompt != "" {
@@ -235,7 +238,7 @@ fi
 
 // runScript launches the agent through sbx's own start-agent launcher so the
 // agent gets the same environment and default flags as "sbx run".
-func runScript(agentName string, resume bool, model string) string {
+func runScript(agentName string, resume bool, model, effort string) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/bash\nD=\"$HOME/.sbx-projects\"\nargs=()\n")
 	// The tmux server starts from a non-interactive exec with no COLORTERM,
@@ -256,6 +259,9 @@ if [ -s "$D/prompt" ]; then p=$(cat "$D/prompt"); rm -f "$D/prompt"; fi
 		if model != "" {
 			b.WriteString(`args+=(--model ` + shellQuote(model) + `)` + "\n")
 		}
+		if effort != "" {
+			b.WriteString(`args+=(--effort ` + shellQuote(effort) + `)` + "\n")
+		}
 		if resume {
 			b.WriteString(`if ls "$HOME"/.claude/projects/*/*.jsonl >/dev/null 2>&1; then args+=(--continue); fi` + "\n")
 		}
@@ -266,6 +272,9 @@ if [ -s "$D/prompt" ]; then p=$(cat "$D/prompt"); rm -f "$D/prompt"; fi
 		b.WriteString(codexHooksArgs())
 		if model != "" {
 			b.WriteString(`args+=(--model ` + shellQuote(model) + `)` + "\n")
+		}
+		if effort != "" {
+			b.WriteString(`args+=(-c ` + shellQuote("model_reasoning_effort="+effort) + `)` + "\n")
 		}
 		if resume {
 			b.WriteString(`if find "${CODEX_HOME:-$HOME/.codex}/sessions" -name '*.jsonl' 2>/dev/null | grep -q .; then args+=(resume --last); fi` + "\n")

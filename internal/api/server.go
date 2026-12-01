@@ -483,6 +483,9 @@ type CreateRequest struct {
 	Clone  bool     `json:"clone"`
 	Kits   []string `json:"kits"`
 	Model  string   `json:"model"`
+	// Effort is nil from clients made before the choice existed, which
+	// start with the agent's default and leave the remembered pick alone.
+	Effort *string  `json:"effort"`
 	MCPs   []string `json:"mcps"`
 }
 
@@ -518,6 +521,9 @@ func (s *Server) startSandbox(req CreateRequest) (SandboxView, error) {
 	p := &m.projects[i]
 	creq := core.CreateRequest{Agent: req.Agent, Source: req.Source, Value: req.Value, Task: req.Task, Clone: req.Clone,
 		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: true}
+	if req.Effort != nil {
+		creq.Effort, creq.RememberEffort = *req.Effort, true
+	}
 	taken := func(name string) bool {
 		_, listed := m.live[name]
 		_, recorded := m.recs[name]
@@ -558,6 +564,13 @@ func checkCreate(req *CreateRequest) error {
 	} else if !slices.ContainsFunc(models, func(m core.Model) bool { return m.ID == req.Model }) {
 		return fail(http.StatusBadRequest, "%q isn't a model %s offers", req.Model, core.AgentLabel(req.Agent))
 	}
+	efforts := core.EffortsFor(req.Agent, req.Model)
+	if len(efforts) == 0 {
+		req.Effort = nil
+	} else if req.Effort != nil && !slices.ContainsFunc(efforts, func(e core.Effort) bool { return e.ID == *req.Effort }) {
+		return fail(http.StatusBadRequest, "%q isn't a reasoning level %s offers with the %s model", *req.Effort,
+			core.AgentLabel(req.Agent), core.ModelLabel(req.Agent, req.Model))
+	}
 	var kits []string
 	for _, k := range req.Kits {
 		if k = strings.TrimSpace(k); k != "" {
@@ -585,11 +598,16 @@ func (s *Server) options(w http.ResponseWriter, r *http.Request) {
 	}
 
 	v := OptionsView{Defaults: DefaultsView{Agent: "claude", Clone: true, Kits: orEmpty(p.Kits), MCPs: orEmpty(p.MCPs),
-		Models: map[string]string{"claude": p.ClaudeModel, "codex": p.CodexModel}}}
+		Models:  map[string]string{"claude": p.ClaudeModel, "codex": core.PickedModel("codex", p.CodexModel)},
+		Efforts: map[string]string{"claude": p.ClaudeEffort, "codex": p.CodexEffort}}}
 	for _, a := range core.Agents {
 		av := AgentView{ID: a.ID, Label: a.Label, Models: []ModelView{}, ReportsActivity: agent.ReportsActivity(a.ID)}
 		for _, mo := range core.ModelsFor(a.ID) {
-			av.Models = append(av.Models, ModelView{ID: mo.ID, Label: mo.Label})
+			mv := ModelView{ID: mo.ID, Label: mo.Label, Efforts: []EffortView{}}
+			for _, e := range core.EffortsFor(a.ID, mo.ID) {
+				mv.Efforts = append(mv.Efforts, EffortView{ID: e.ID, Label: e.Label})
+			}
+			av.Models = append(av.Models, mv)
 		}
 		v.Agents = append(v.Agents, av)
 	}

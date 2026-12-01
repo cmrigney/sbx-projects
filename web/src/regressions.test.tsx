@@ -8,6 +8,7 @@ import names from "../../internal/api/testdata/names.json";
 import { AppProvider, useApp } from "./store";
 import { Client, type Sandbox, type ServerEvent } from "./api";
 import { NewProject } from "./views/NewProject";
+import { NewSandbox } from "./views/NewSandbox";
 
 vi.mock("./api", async (original) => ({
   ...await original<typeof import("./api")>(),
@@ -145,4 +146,34 @@ it("sends attached files as a form and plain messages as JSON", async () => {
   expect(form.get("text")).toBe("look");
   expect((form.get("file") as File).name).toBe("shot.png");
   expect((withFiles.headers as Record<string, string>)["Content-Type"]).toBeUndefined();
+});
+
+it("offers the picked model's reasoning levels and keeps a pick it lacks for later", async () => {
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await act(async () => emit({ type: "snapshot", projects: [], sandboxes: [] }));
+  const levels = (ultra: boolean) => [
+    { id: "", label: "Default" }, { id: "high", label: "High" }, ...(ultra ? [{ id: "ultra", label: "Ultra" }] : []),
+  ];
+  vi.spyOn(app.client!, "options").mockResolvedValue({
+    agents: [{ id: "codex", label: "Codex", reportsActivity: true, models: [
+      { id: "", label: "Default", efforts: levels(false) },
+      { id: "sol", label: "Sol", efforts: levels(true) },
+      { id: "luna", label: "Luna", efforts: levels(false) },
+    ] }],
+    mcpServers: [],
+    defaults: { agent: "codex", clone: true, kits: [], mcps: [], models: { codex: "luna" }, efforts: { codex: "ultra" } },
+  });
+  const made = vi.spyOn(app.client!, "create").mockResolvedValue({ name: "codex-x" } as Sandbox);
+  await act(async () => root.render(<AppProvider><Probe /><NewSandbox project={1} /></AppProvider>));
+
+  const [, model, reasoning] = host.querySelectorAll("select");
+  expect(reasoning.value).toBe("");
+  expect([...reasoning.options].map((o) => o.value)).toEqual(["", "high"]);
+  await act(async () => {
+    model.value = "sol";
+    model.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.querySelectorAll("select")[2].value).toBe("ultra");
+  await act(async () => host.querySelector("form")!.requestSubmit());
+  expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "codex", model: "sol", effort: "ultra" }));
 });

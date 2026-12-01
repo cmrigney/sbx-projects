@@ -638,10 +638,15 @@ func (m *Model) setupBody(it item, w int, ws string) []Line {
 		mcps = "none"
 	}
 	agentName := agentLabel(it.rec.Agent)
-	if it.rec.Agent == "claude" && it.rec.ClaudeModel != "" {
-		agentName += " (" + core.ModelLabel("claude", it.rec.ClaudeModel) + ")"
-	} else if it.rec.Agent == "codex" && it.rec.CodexModel != "" {
-		agentName += " (" + core.ModelLabel("codex", it.rec.CodexModel) + ")"
+	var picks []string
+	if m := core.SandboxModel(it.rec); m != "" {
+		picks = append(picks, core.ModelLabel(it.rec.Agent, m))
+	}
+	if e := core.SandboxEffort(it.rec); e != "" {
+		picks = append(picks, core.EffortLabel(it.rec.Agent, core.SandboxModel(it.rec), e)+" reasoning")
+	}
+	if len(picks) > 0 {
+		agentName += " (" + strings.Join(picks, ", ") + ")"
 	}
 	rows := [][2]string{
 		{"Sandbox", it.rec.Name}, {"Agent", agentName}, {"Branch", branch}, {"Code", code},

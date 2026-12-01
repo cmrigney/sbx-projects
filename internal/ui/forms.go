@@ -110,6 +110,7 @@ const (
 	fWS
 	fMore
 	fModel
+	fEffort
 	fKits
 	fMCP
 	fTask
@@ -125,8 +126,13 @@ type newForm struct {
 	model   string
 	// models keeps each model-capable agent's selection while switching agents.
 	models map[string]string
-	ws     string
-	repo   bool
+	// effort is the reasoning level picked for the agent, and efforts each
+	// agent's pick while switching. A pick the model lacks shows and
+	// starts as Default, but comes back with a model that has it.
+	effort  string
+	efforts map[string]string
+	ws      string
+	repo    bool
 	// more shows the model, kits and MCP rows, which are folded into a
 	// one-line summary until asked for.
 	more  bool
@@ -146,7 +152,9 @@ type newForm struct {
 
 func newSandboxForm(p *store.Project) *newForm {
 	f := &newForm{project: p, f: fValue, src: "branch", agent: "claude", model: p.ClaudeModel,
-		models: map[string]string{"claude": p.ClaudeModel, "codex": core.PickedModel("codex", p.CodexModel)}, ws: "clone", value: newField(""),
+		models:  map[string]string{"claude": p.ClaudeModel, "codex": core.PickedModel("codex", p.CodexModel)},
+		effort:  p.ClaudeEffort,
+		efforts: map[string]string{"claude": p.ClaudeEffort, "codex": p.CodexEffort}, ws: "clone", value: newField(""),
 		kits: newField(strings.Join(p.Kits, " ")), task: newField(""), picked: map[string]bool{}}
 	for _, n := range p.MCPs {
 		f.picked[n] = true
@@ -235,6 +243,8 @@ func (f *newForm) skip(k int) bool {
 		return f.more
 	case fModel:
 		return !f.more || len(core.ModelsFor(f.agent)) == 0
+	case fEffort:
+		return !f.more || len(f.effortChoices()) == 0
 	case fWS:
 		return f.src == "pr"
 	case fKits:
@@ -255,7 +265,7 @@ func (f *newForm) expand() {
 // moreLabel names what the summary row stands for.
 func (f *newForm) moreLabel() string {
 	if len(core.ModelsFor(f.agent)) > 0 {
-		return "Model, kits and MCP servers"
+		return "Model, reasoning, kits and MCP servers"
 	}
 	return "Kits and MCP servers"
 }
@@ -270,6 +280,9 @@ func (f *newForm) moreSummary() []Seg {
 	}
 	if len(core.ModelsFor(f.agent)) > 0 {
 		add(core.ModelLabel(f.agent, f.model)+" model", cFg)
+	}
+	if len(f.effortChoices()) > 0 {
+		add(core.EffortLabel(f.agent, f.model, f.fitEffort())+" reasoning", cFg)
 	}
 	switch n := len(parseKits(f.kits.String())); n {
 	case 0:
@@ -324,6 +337,15 @@ func (f *newForm) cycle(d int) {
 		}
 		f.model = models[(i+d+len(models))%len(models)].ID
 		f.models[f.agent] = f.model
+	case fEffort:
+		efforts, cur := f.effortChoices(), f.fitEffort()
+		i := 0
+		for j, e := range efforts {
+			if e.ID == cur {
+				i = j
+			}
+		}
+		f.setEffort(efforts[(i+d+len(efforts))%len(efforts)].ID)
 	case fWS:
 		if f.ws == "clone" {
 			f.ws = "direct"
@@ -341,8 +363,25 @@ func (f *newForm) setAgent(agent string) {
 	if len(core.ModelsFor(f.agent)) > 0 {
 		f.models[f.agent] = f.model
 	}
+	if len(f.effortChoices()) > 0 {
+		f.efforts[f.agent] = f.effort
+	}
 	f.agent = agent
 	f.model = f.models[agent]
+	f.effort = f.efforts[agent]
+}
+
+// effortChoices are the reasoning levels the agent offers with the picked
+// model.
+func (f *newForm) effortChoices() []core.Effort { return core.EffortsFor(f.agent, f.model) }
+
+// fitEffort is the reasoning level the sandbox gets: the pick, or Default
+// when the picked model doesn't offer it.
+func (f *newForm) fitEffort() string { return core.FitEffort(f.agent, f.model, f.effort) }
+
+func (f *newForm) setEffort(id string) {
+	f.effort = id
+	f.efforts[f.agent] = id
 }
 
 func (f *newForm) name() string {
@@ -448,6 +487,15 @@ func (m *Model) modalLines(w int) []Line {
 				mopts = append(mopts, [2]string{c.ID, c.Label})
 			}
 			radio(mopts, f.model, fModel, func(k string) { f.model = k; f.models[f.agent] = k })
+			L_ = append(L_, L())
+		}
+		if efforts := f.effortChoices(); len(efforts) > 0 {
+			label("Reasoning", fEffort, "")
+			var eopts [][2]string
+			for _, e := range efforts {
+				eopts = append(eopts, [2]string{e.ID, e.Label})
+			}
+			radio(eopts, f.fitEffort(), fEffort, f.setEffort)
 			L_ = append(L_, L())
 		}
 		label("Kits", fKits, " mixin references, separated by spaces")
@@ -922,7 +970,7 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 func (m *Model) modalKey(k tea.KeyPressMsg) tea.Cmd {
 	f := m.modal
 	key := k.String()
-	radio := f.f == fSrc || f.f == fAgent || f.f == fModel || f.f == fWS || f.f == fMCP
+	radio := f.f == fSrc || f.f == fAgent || f.f == fModel || f.f == fEffort || f.f == fWS || f.f == fMCP
 	switch key {
 	case "esc":
 		m.modal = nil

@@ -253,6 +253,7 @@ struct SetupTab: View {
         Card {
             row("Agent", sandbox.agentLabel)
             if let model = sandbox.modelLabel { row("Model", model) }
+            if let effort = sandbox.effortLabel { row("Reasoning", effort) }
             row("Workspace", sandbox.clone ? "Private clone" : "Your working tree")
             if let branch = sandbox.branch { row("Branch", branch, mono: true) }
             row("Kits", sandbox.kits.isEmpty ? "None" : sandbox.kits.joined(separator: "\n"), mono: !sandbox.kits.isEmpty)

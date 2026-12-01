@@ -93,14 +93,63 @@ func TestModels(t *testing.T) {
 	}
 }
 
+func TestEfforts(t *testing.T) {
+	has := func(es []Effort, id string) bool {
+		for _, e := range es {
+			if e.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(EffortsFor("codex", "sol"), "ultra") || has(EffortsFor("codex", "luna"), "ultra") {
+		t.Fatal("ultra is offered by Sol but not Luna")
+	}
+	if has(EffortsFor("codex", ""), "ultra") || !has(EffortsFor("codex", ""), "max") {
+		t.Fatal("Codex's default model gets the levels every family supports")
+	}
+	if !has(EffortsFor("codex", "gpt-6.1-sol"), "ultra") {
+		t.Fatal("a versioned pick should get its family's levels")
+	}
+	if has(EffortsFor("claude", "opus"), "ultra") || !has(EffortsFor("claude", ""), "max") {
+		t.Fatal("claude levels")
+	}
+	if EffortsFor("shell", "") != nil {
+		t.Fatal("agents without levels offer none")
+	}
+	for _, m := range CodexModels[1:] {
+		if codexEfforts[m.ID] == nil {
+			t.Fatalf("family %q has no reasoning levels", m.ID)
+		}
+	}
+	if FitEffort("codex", "luna", "ultra") != "" || FitEffort("codex", "sol", "ultra") != "ultra" {
+		t.Fatal("a level the model lacks should fall back to the default")
+	}
+	if EffortLabel("claude", "", "xhigh") != "Extra high" || EffortLabel("codex", "", "") != "Default" {
+		t.Fatal("labels")
+	}
+	rec := &store.Sandbox{Agent: "codex", CodexModel: "luna", CodexEffort: "ultra", ClaudeEffort: "high"}
+	if SandboxEffort(rec) != "" {
+		t.Fatal("a stored level the model lacks should not be passed")
+	}
+	rec.CodexEffort = "max"
+	if SandboxEffort(rec) != "max" {
+		t.Fatal("codex should start with its own level")
+	}
+	rec.Agent = "claude"
+	if SandboxEffort(rec) != "high" {
+		t.Fatal("claude should start with its own level")
+	}
+}
+
 func TestCreateRunsTheWholeChain(t *testing.T) {
 	s, mock, p := newTestService(t, nil)
 	rec, steps, err := s.Create(&p, CreateRequest{Agent: "codex", Source: "pr", Value: "#12", Clone: true,
-		Model: "luna", MCPs: []string{"notion"}, RememberMCPs: true}, nil)
+		Model: "luna", Effort: "max", RememberEffort: true, MCPs: []string{"notion"}, RememberMCPs: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Name != "codex-pr-12" || rec.Title != "Review PR #12" || rec.CodexModel != "luna" {
+	if rec.Name != "codex-pr-12" || rec.Title != "Review PR #12" || rec.CodexModel != "luna" || rec.CodexEffort != "max" {
 		t.Fatalf("record = %+v", rec)
 	}
 	if len(steps) != 3 {
@@ -117,12 +166,30 @@ func TestCreateRunsTheWholeChain(t *testing.T) {
 		t.Fatalf("a PR review with no task should get the review prompt:\n%s", out)
 	}
 	ps, _ := s.Store.Projects()
-	if ps[0].CodexModel != "luna" || strings.Join(ps[0].MCPs, ",") != "notion" || p.CodexModel != "luna" {
+	if ps[0].CodexModel != "luna" || ps[0].CodexEffort != "max" || p.CodexEffort != "max" || strings.Join(ps[0].MCPs, ",") != "notion" || p.CodexModel != "luna" {
 		t.Fatalf("the project should remember the picks: %+v", ps[0])
 	}
 	recs, _ := s.Store.Sandboxes()
 	if len(recs) != 1 || recs[0].Branch != "pr/12" {
 		t.Fatalf("stored = %+v", recs)
+	}
+}
+
+func TestCreateRemembersEffortOnlyWhenAsked(t *testing.T) {
+	s, _, p := newTestService(t, nil)
+	if _, _, err := s.Create(&p, CreateRequest{Agent: "claude", Source: "branch", Value: "a", Effort: "high", RememberEffort: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := s.Create(&p, CreateRequest{Agent: "claude", Source: "branch", Value: "b"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.ClaudeEffort != "" {
+		t.Fatalf("a request without a level should start at Default, got %q", rec.ClaudeEffort)
+	}
+	ps, _ := s.Store.Projects()
+	if p.ClaudeEffort != "high" || ps[0].ClaudeEffort != "high" {
+		t.Fatalf("a request that doesn't remember should keep the pick: %q %q", p.ClaudeEffort, ps[0].ClaudeEffort)
 	}
 }
 

@@ -86,6 +86,9 @@ nonisolated struct Sandbox: Codable, Sendable, Hashable, Identifiable {
     let agentLabel: String
     let model: String?
     let modelLabel: String?
+    /// The agent's reasoning level; nil when it's the agent's default.
+    let effort: String?
+    let effortLabel: String?
     let clone: Bool
     let source: String
 
@@ -201,6 +204,14 @@ nonisolated struct Options: Codable, Sendable {
     nonisolated struct Model: Codable, Sendable, Identifiable, Hashable {
         let id: String
         let label: String
+        /// The reasoning levels offered with this model, Default ("")
+        /// first; empty when there's no choice, nil from an older Mac.
+        let efforts: [Effort]?
+    }
+
+    nonisolated struct Effort: Codable, Sendable, Identifiable, Hashable {
+        let id: String
+        let label: String
     }
 
     nonisolated struct MCPServer: Codable, Sendable, Identifiable, Hashable {
@@ -219,6 +230,9 @@ nonisolated struct Options: Codable, Sendable {
         let kits: [String]
         let mcps: [String]
         let models: [String: String]
+        /// The last reasoning level per agent, which the picked model may
+        /// not offer.
+        let efforts: [String: String]?
     }
 
     let agents: [Agent]
@@ -238,6 +252,7 @@ nonisolated struct CreateRequest: Codable, Sendable {
     let clone: Bool
     let kits: [String]
     let model: String
+    let effort: String
     let mcps: [String]
 }
 

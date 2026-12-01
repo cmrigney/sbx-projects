@@ -243,6 +243,62 @@ func TestNewSandboxRemembersModelsByAgent(t *testing.T) {
 	}
 }
 
+func TestNewSandboxRemembersReasoningByAgent(t *testing.T) {
+	m, _ := newTestModel(t)
+	drain(m, m.listCmd())
+	m.openNew()
+	f := m.modal
+	f.expand()
+	f.move(1)
+	if f.f != fEffort {
+		t.Fatalf("the reasoning row should follow the model, got %d", f.f)
+	}
+	m.modalKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	m.modalKey(tea.KeyPressMsg{Code: tea.KeyRight})
+	if f.effort != "medium" {
+		t.Fatalf("right should step through the levels, got %q", f.effort)
+	}
+	f.effort = "max"
+	f.value.insert("feat/effort")
+	drain(m, m.create(f))
+	if got := m.recs["claude-effort"].ClaudeEffort; got != "max" {
+		t.Fatalf("record effort = %q", got)
+	}
+
+	// Codex keeps its own pick; Luna has no Ultra, so it shows and starts
+	// as Default but comes back with Sol.
+	m.openNew()
+	f = m.modal
+	if f.effort != "max" {
+		t.Fatalf("form should start with the last pick, got %q", f.effort)
+	}
+	f.setAgent("codex")
+	f.model = "sol"
+	f.setEffort("ultra")
+	f.model = "luna"
+	if f.fitEffort() != "" || !strings.Contains(segText(f.moreSummary()), "Default reasoning") {
+		t.Fatalf("luna has no ultra: %q", segText(f.moreSummary()))
+	}
+	f.model = "sol"
+	if f.fitEffort() != "ultra" {
+		t.Fatal("the pick should come back with a model that has it")
+	}
+	f.value.insert("feat/codex-effort")
+	drain(m, m.create(f))
+	if rec := m.recs["codex-codex-effort"]; rec.CodexEffort != "ultra" || rec.ClaudeEffort != "" {
+		t.Fatalf("codex record efforts: %+v", rec)
+	}
+	if m.cur().ClaudeEffort != "max" || m.cur().CodexEffort != "ultra" {
+		t.Fatalf("project efforts: %+v", m.cur())
+	}
+	m.openNew()
+	m.modal.setAgent("shell")
+	m.modal.expand()
+	if m.modal.f == fEffort || len(m.modal.effortChoices()) != 0 {
+		t.Fatal("the shell has no reasoning row")
+	}
+}
+
 func TestNewSandboxFoldsTheExtraRows(t *testing.T) {
 	m, _ := newTestModel(t)
 	drain(m, m.listCmd())
@@ -253,11 +309,11 @@ func TestNewSandboxFoldsTheExtraRows(t *testing.T) {
 	f := m.modal
 	for range fieldCount {
 		f.move(1)
-		if f.f == fModel || f.f == fKits || f.f == fMCP {
+		if f.f == fModel || f.f == fEffort || f.f == fKits || f.f == fMCP {
 			t.Fatalf("tab reached hidden row %d", f.f)
 		}
 	}
-	if got := segText(f.moreSummary()); got != "Default model · 2 kits · no MCP servers" {
+	if got := segText(f.moreSummary()); got != "Default model · Default reasoning · 2 kits · no MCP servers" {
 		t.Fatalf("summary = %q", got)
 	}
 	f.f = fMore
