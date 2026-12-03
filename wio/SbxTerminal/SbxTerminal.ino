@@ -136,7 +136,10 @@ static uint32_t gaugeTriedAt = 0;
 static bool startGauge() {
   gaugeTried = true;
   gaugeTriedAt = millis();
-  if (!lipo.begin()) return false;
+  if (!lipo.begin()) {
+    logf("battery: no gauge at 0x55 (device type 0x%04x)", lipo.deviceType());
+    return false;
+  }
   // Its state of charge depends on the capacity it's told. Setting it resets the gauge, so it's
   // only set when the gauge doesn't already have it.
   if (lipo.capacity(DESIGN) != BATTERY_MAH && !lipo.setCapacity(BATTERY_MAH)) {
@@ -454,7 +457,7 @@ void setup() {
     }
     while (skipKeyboard()) delay(10);  // so the held button doesn't act in the app
   }
-  startGauge();  // at boot, as setting its capacity can take a moment
+  gaugeReady = startGauge();  // at boot, as setting its capacity can take a moment
   tft.fillScreen(VT_DEFAULT_BG);
   app.begin();
 }
