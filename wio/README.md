@@ -7,6 +7,8 @@ Browse projects and sandboxes, create, stop and delete sandboxes, and attach to 
 
 - A Wio Terminal with RTL8720 firmware **2.1.3-ftl**. Stock firmware can't store keyboard bonds.
 - A Bluetooth Low Energy keyboard. Classic-only keyboards can't work.
+- Optional: the [Wio Terminal Chassis - Battery (650mAh)](https://wiki.seeedstudio.com/Wio-Terminal-Chassis-Battery_650mAh/),
+  whose charge is shown in the header.
 - `sbx-projects api` running on a Mac on the same network.
 - The Seeed SAMD core 1.8.6 and these libraries:
 
@@ -15,7 +17,8 @@ arduino-cli config add board_manager.additional_urls https://files.seeedstudio.c
 arduino-cli core update-index
 arduino-cli core install Seeeduino:samd@1.8.6
 arduino-cli lib install "Seeed Arduino rpcWiFi" "Seeed Arduino rpcBLE" "Seeed Arduino rpcUnified" \
-  "Seeed Arduino SFUD" "Seeed Arduino FS" ArduinoBearSSL ArduinoJson
+  "Seeed Arduino SFUD" "Seeed Arduino FS" ArduinoBearSSL ArduinoJson \
+  "SparkFun BQ27441 LiPo Fuel Gauge Arduino Library"
 ```
 
 ## Flash it
@@ -96,6 +99,13 @@ press **C** to close it.
 Choose **Settings > Text size** with left and right: Small (45x17), Medium (35x15) or Large
 (32x11). It applies at once and is remembered. Reattach to use a new size in a session.
 
+## Battery
+
+With the battery chassis attached, the header shows the charge, such as `87%`, next to the keyboard
+status. It turns yellow at 25% and red at 10%, and `↯` marks it charging. The terminal's top row is
+the session's, so the level isn't shown while attached. The level updates every 5 seconds. Without a
+battery the gauge can't be read and nothing is shown.
+
 ## Limits
 
 - Scrolling uses tmux's history, so it works when attached to an agent but not in a shell.
@@ -108,5 +118,6 @@ Choose **Settings > Text size** with left and right: Small (45x17), Medium (35x1
 ## Tests
 
 `test/run.sh` runs the firmware's UI, TLS, HTTP, WebSocket and terminal code on a computer against
-a real demo server and a real tmux. It needs g++, go, tmux, openssl and the two libraries above.
-Bluetooth, Wi-Fi, the LCD, the buttons and flash storage are only exercised on the device.
+a real demo server and a real tmux. It needs g++, go, tmux, openssl, ArduinoBearSSL and ArduinoJson.
+Bluetooth, Wi-Fi, the LCD, the buttons, flash storage and the battery gauge are only exercised on the
+device.

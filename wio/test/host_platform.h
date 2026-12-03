@@ -62,6 +62,7 @@ class HostPlatform : public Platform {
   std::deque<Input> keys;
   Config saved{};
   bool hasSaved = false;
+  Battery batteryLevel{-1, false};
 
   uint32_t ms() override {
     timespec t;
@@ -107,6 +108,7 @@ class HostPlatform : public Platform {
   }
   KeyboardState keyboard() override { return KB_CONNECTED; }
   void forgetKeyboards() override {}
+  Battery battery() override { return batteryLevel; }
   void restart() override {}
 
   bool micStart(MicStream &stream) override {

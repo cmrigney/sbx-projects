@@ -78,6 +78,12 @@ struct WifiNetwork {
 
 enum KeyboardState : uint8_t { KB_NONE, KB_CONNECTED, KB_LOST };
 
+// The battery chassis's charge. percent is -1 when there's no battery to read.
+struct Battery {
+  int8_t percent;
+  bool charging;
+};
+
 class Platform {
  public:
   virtual ~Platform() {}
@@ -100,6 +106,7 @@ class Platform {
 
   virtual KeyboardState keyboard() = 0;
   virtual void forgetKeyboards() = 0;
+  virtual Battery battery() = 0;
   virtual void restart() = 0;
 
   // Starts feeding the microphone into stream at 16 kHz, from an interrupt.

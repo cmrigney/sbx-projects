@@ -11,6 +11,9 @@
 #include "debug_log.h"
 #include "src/app.h"
 
+// After the app's headers, because this library's enums (AVG, MAX, FULL, ...) are unscoped.
+#include <SparkFunBQ27441.h>
+
 // ---------------------------------------------------------------------------
 // Network
 // ---------------------------------------------------------------------------
@@ -117,6 +120,43 @@ static bool sectorIsOurs(const sfud_flash *flash) {
   for (size_t i = 0; i < SECTOR_SIZE; i++) used += sector[i] != 0xFF;
   if (used) logf("flash: last sector holds other data (%u non-blank bytes), not writing", (unsigned)used);
   return used == 0;
+}
+
+// ---------------------------------------------------------------------------
+// Battery: the chassis's BQ27441 fuel gauge, on the 40-pin header's I2C
+// ---------------------------------------------------------------------------
+
+static const uint16_t BATTERY_MAH = 650;
+static const uint32_t GAUGE_RETRY_MS = 30000;
+
+static bool gaugeReady = false, gaugeTried = false;
+static uint32_t gaugeTriedAt = 0;
+
+// The gauge runs off the battery, so without one there's nothing on the bus to answer.
+static bool startGauge() {
+  gaugeTried = true;
+  gaugeTriedAt = millis();
+  if (!lipo.begin()) return false;
+  // Its state of charge depends on the capacity it's told. Setting it resets the gauge, so it's
+  // only set when the gauge doesn't already have it.
+  if (lipo.capacity(DESIGN) != BATTERY_MAH && !lipo.setCapacity(BATTERY_MAH)) {
+    logf("battery: couldn't set the capacity");
+  }
+  logf("battery: gauge ready, %u%%, %u mV", lipo.soc(), lipo.voltage());
+  return true;
+}
+
+static Battery readBattery() {
+  if (!gaugeReady && (!gaugeTried || millis() - gaugeTriedAt >= GAUGE_RETRY_MS)) gaugeReady = startGauge();
+  if (!gaugeReady) return Battery{-1, false};
+  const uint16_t soc = lipo.soc();
+  if (soc > 100) {  // a failed read gives 0xFFFF: the battery was taken out
+    logf("battery: gauge stopped answering");
+    gaugeReady = false;
+    gaugeTriedAt = millis();
+    return Battery{-1, false};
+  }
+  return Battery{(int8_t)soc, lipo.current(AVG) > 0};  // current is positive while charging
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +382,7 @@ class WioPlatform : public Platform {
 
   KeyboardState keyboard() override { return BleKeyboard::state(); }
   void forgetKeyboards() override { BleKeyboard::clearBonds(); }
+  Battery battery() override { return readBattery(); }
   void restart() override { NVIC_SystemReset(); }
 
   bool micStart(MicStream &stream) override { return startMic(stream); }
@@ -413,6 +454,7 @@ void setup() {
     }
     while (skipKeyboard()) delay(10);  // so the held button doesn't act in the app
   }
+  startGauge();  // at boot, as setting its capacity can take a moment
   tft.fillScreen(VT_DEFAULT_BG);
   app.begin();
 }

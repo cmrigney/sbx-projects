@@ -58,6 +58,8 @@ class App {
   void flush();
   void clearUi();
   void header(const char *title);
+  void drawHeader();
+  void checkBattery();
   void footer(const char *hints);
   int text(int row, int col, const char *s, uint16_t fg, uint16_t bg, int maxCols);
   void busy(const char *message);
@@ -147,6 +149,9 @@ class App {
 
   View view_ = V_NOTICE, noticeBack_ = V_PROJECTS;
   bool needsDraw_ = true;
+  char headerTitle_[MAX_COLS * 4 + 1] = "";  // UTF-8, so it can redraw with a new battery level
+  Battery battery_ = {-1, false};             // as the header shows it
+  uint32_t batteryAt_ = 0;
   char noticeText_[160] = "";
   int sel_ = 0, top_ = 0;
 

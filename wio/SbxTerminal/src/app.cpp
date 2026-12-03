@@ -32,6 +32,7 @@ static const uint32_t TYPE_EVERY_MS = 25;
 static const size_t TYPE_BYTES = 12;  // about 480 characters a second
 static const uint32_t DOUBLE_TAP_MS = 350;
 static const uint32_t REQUEST_WAIT_MS = 8000;
+static const uint32_t BATTERY_MS = 5000;  // how often the header checks the battery
 static const int MENU_ITEMS = 3;
 static const int MENU_ROWS = MENU_ITEMS + 1;  // with its title
 static const char *const MENU_LABELS[MENU_ITEMS] = {"Review PR in new sandbox", "Copy last reply", "Paste copied reply"};
@@ -1116,6 +1117,8 @@ void App::tick() {
   if (needsDraw_) {
     draw();
     needsDraw_ = false;
+  } else {
+    checkBattery();
   }
   flush();
 }
@@ -1547,12 +1550,42 @@ int App::text(int row, int col, const char *s, uint16_t fg, uint16_t bg, int max
 }
 
 void App::header(const char *title) {
+  snprintf(headerTitle_, sizeof(headerTitle_), "%s", title);
+  drawHeader();
+}
+
+void App::drawHeader() {
   for (int c = 0; c < gridCols; c++) gridA_.put(0, c, ' ', C_TEXT, C_PANEL);
   const KeyboardState kb = p_.keyboard();
   const char *status = kb == KB_CONNECTED ? "KB" : kb == KB_LOST ? "KB LOST" : "no KB";
   const int len = strlen(status);
-  text(0, 1, title, C_ACCENT, C_PANEL, gridCols - len - 3);
-  text(0, gridCols - len - 1, status, kb == KB_CONNECTED ? C_OK : C_WARN, C_PANEL, len);
+  int right = gridCols - len - 1;  // where the right-hand status starts
+  text(0, right, status, kb == KB_CONNECTED ? C_OK : C_WARN, C_PANEL, len);
+
+  battery_ = p_.battery();
+  batteryAt_ = p_.ms();
+  if (battery_.percent >= 0) {
+    char level[8];
+    // U+21AF, a zigzag arrow, marks charging; it's in all three fonts.
+    const int n = snprintf(level, sizeof(level), "%s%d%%", battery_.charging ? "\xE2\x86\xAF" : "", battery_.percent);
+    const int cols = battery_.charging ? n - 2 : n;
+    const uint16_t fg = battery_.charging        ? C_OK
+                        : battery_.percent <= 10 ? C_FAIL
+                        : battery_.percent <= 25 ? C_WARN
+                                                 : C_MUTED;
+    right -= cols + 2;
+    text(0, right, level, fg, C_PANEL, cols);
+  }
+  text(0, 1, headerTitle_, C_ACCENT, C_PANEL, right - 2);
+}
+
+// The header shows the battery everywhere but the terminal, whose top row is the session's bar.
+void App::checkBattery() {
+  if (p_.ms() - batteryAt_ < BATTERY_MS) return;
+  const Battery was = battery_;
+  const Battery now = p_.battery();
+  batteryAt_ = p_.ms();
+  if (now.percent != was.percent || now.charging != was.charging) drawHeader();
 }
 
 void App::footer(const char *hints) {

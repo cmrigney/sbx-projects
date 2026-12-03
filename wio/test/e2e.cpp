@@ -69,6 +69,7 @@ struct Rig {
     return false;
   }
   bool shows(const char *text) { return screenText(app->screen()).find(text) != std::string::npos; }
+  std::string header() { return screenText(app->screen()).substr(0, gridCols); }
   void shot(const char *name) {
     run(90);
     p.screenshot(dir + "/" + name + ".ppm");
@@ -123,6 +124,17 @@ int main(int argc, char **argv) {
   CHECK(r.waitFor("All sandboxes", 15000), "pairs and loads projects");
   r.shot("04-projects");
 
+  // The battery level is in the header, and follows the gauge without a key press.
+  CHECK(r.header().find('%') == std::string::npos, "shows no battery level without a battery");
+  r.p.batteryLevel = Battery{87, false};
+  CHECK(r.waitFor("87%  KB"), "shows the battery level");
+  CHECK(r.shows("All sandboxes"), "keeps the list under the header");
+  r.p.batteryLevel = Battery{9, true};
+  CHECK(r.waitFor("?9%  KB"), "marks the battery charging");
+  r.shot("04b-battery");
+  r.p.batteryLevel = Battery{87, false};
+  CHECK(r.waitFor("87%  KB"), "shows the battery level again");
+
   CHECK(r.p.hasSaved && r.p.saved.paired && strlen(r.p.saved.token) == 64, "saves a token");
   char hex[65] = "";
   for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", r.p.saved.fingerprint[i]);
@@ -149,11 +161,15 @@ int main(int argc, char **argv) {
 
   r.p.press(KEY_ENTER);
   CHECK(r.waitFor("demo: sbx exec", 15000), "attaches and shows terminal output");
+  r.p.batteryLevel = Battery{86, false};
+  r.run(5500);
+  CHECK(r.header().find('%') == std::string::npos, "leaves the battery level out of the terminal");
   r.shot("07-terminal");
   r.p.press(KEY_ENTER);  // the demo session ends on Enter
   CHECK(r.waitFor("Detached", 8000), "reports the session ending");
   r.p.press(KEY_ESC);
   CHECK(r.waitFor("Attach to agent"), "returns to the sandbox");
+  CHECK(r.header().find("86%") != std::string::npos, "shows the battery level again after the terminal");
 
   r.p.press(KEY_ESC);
   CHECK(r.waitFor("Enter  C back"), "goes back to the list");
