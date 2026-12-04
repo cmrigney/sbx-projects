@@ -1,0 +1,45 @@
+diff --git a/src/ble/ble_main.cpp b/src/ble/ble_main.cpp
+index 767e9af..ce88f70 100644
+--- a/src/ble/ble_main.cpp
++++ b/src/ble/ble_main.cpp
+@@ -49,10 +49,19 @@ extern "C"
+ #include "profile_server.h"
+ #include "profile_client.h"
+ 
++  // From lib_bt (component/common/file_system/ftl/ftl_int.h).
++  uint32_t ftl_init(uint32_t u32PageStartAddr, uint8_t pagenum);
++
+ #ifdef __cplusplus
+ }
+ #endif
+ 
++// Flash pages for the BT stack's FTL, which stores LE bond keys. This matches Realtek's default
++// AmebaD layout (platform_opts.h): just below FAST_RECONNECT_DATA (0x105000) and after the
++// image region. Without ftl_init() every bond fails with SM_ERR_KEY_SAVE_FAILED (0x5eb).
++#define BT_FTL_PHY_PAGE_START_ADDR 0x00102000
++#define BT_FTL_PHY_PAGE_NUM 3
++
+ #include "ble_main.h"
+ 
+ /*============================================================================*
+@@ -93,6 +102,7 @@ bool ble_init()
+   }
+   else
+   {
++    ftl_init(BT_FTL_PHY_PAGE_START_ADDR, BT_FTL_PHY_PAGE_NUM);
+     bte_init();
+   }
+ 
+diff --git a/src/erpc_setup.cpp b/src/erpc_setup.cpp
+index 545f92c..f19cd4b 100644
+--- a/src/erpc_setup.cpp
++++ b/src/erpc_setup.cpp
+@@ -78,7 +78,7 @@ public:
+ 
+ char * rpc_system_version(void)
+ {
+-    return "2.1.3";
++    return "2.1.3-ftl";
+ }
+ 
+ uint8_t rpc_system_ack(uint8_t c)
