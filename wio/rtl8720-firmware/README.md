@@ -19,6 +19,7 @@ you can tell which firmware is running. Nothing else changes, so Wi-Fi behaves a
 | Path | Description |
 | --- | --- |
 | `2.1.3-ftl/` | Flashable images: `km0_boot_all.bin`, `km4_boot_all.bin`, `km0_km4_image2.bin` |
+| [2.1.3-ftl/LICENSE](2.1.3-ftl/LICENSE) | Seeed Studio’s upstream MIT license for the firmware |
 | `seeed-ambd-firmware-ftl.patch` | The source change, against `seeed-ambd-firmware` v2.1.3 |
 
 The two boot images are byte-identical to the stock 2.1.3 release. Only `km0_km4_image2.bin`
