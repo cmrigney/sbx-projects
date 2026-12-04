@@ -5,7 +5,7 @@ Browse projects and sandboxes, create, stop and delete sandboxes, and attach to 
 
 ## What you need
 
-- A Wio Terminal with RTL8720 firmware **2.1.3-ftl**. Stock firmware can't store keyboard bonds.
+- A Wio Terminal with RTL8720 firmware **2.1.3-ftl**. Stock firmware can't store keyboard bonds. See [rtl8720-firmware README.](rtl8720-firmware/README.md)
 - A Bluetooth Low Energy keyboard. Classic-only keyboards can't work.
 - Optional: the [Wio Terminal Chassis - Battery (650mAh)](https://wiki.seeedstudio.com/Wio-Terminal-Chassis-Battery_650mAh/),
   whose charge is shown in the header.
