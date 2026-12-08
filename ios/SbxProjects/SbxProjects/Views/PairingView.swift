@@ -12,7 +12,7 @@ struct PairingView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var scanning = false
-    @State private var picked: MacBrowser.Found?
+    @State private var picked: PairTarget?
 
     var body: some View {
         NavigationStack {
@@ -50,6 +50,11 @@ struct PairingView: View {
                     Button { scanning = true } label: {
                         Label("Scan pairing code", systemImage: "qrcode.viewfinder")
                     }
+                    Button { picked = .typed } label: {
+                        Label("Enter an address", systemImage: "keyboard")
+                    }
+                } footer: {
+                    Text("Not on the Mac's network? Enter its Tailscale address or MagicDNS name.")
                 }
                 .listRowBackground(Theme.panel)
 
@@ -61,7 +66,7 @@ struct PairingView: View {
                         }
                     }
                     ForEach(app.browser.found) { mac in
-                        Button { picked = mac } label: {
+                        Button { picked = .found(mac) } label: {
                             HStack {
                                 Label(mac.name, systemImage: "laptopcomputer")
                                 Spacer()
@@ -104,7 +109,7 @@ struct PairingView: View {
                     Task { await app.pair(link: link) }
                 }
             }
-            .sheet(item: $picked) { EnterCodeView(mac: $0) }
+            .sheet(item: $picked) { EnterCodeView(target: $0) }
             .overlay {
                 if app.pairing {
                     ProgressView("Pairing")
@@ -121,22 +126,58 @@ struct PairingView: View {
     }
 }
 
-/// Pairing with a Mac picked from the network. Without the QR code there is
-/// no fingerprint to pin in advance, so the person compares the one the
-/// Mac sent with the one its terminal shows.
+/// A Mac to pair with by typing its code: one found on the network, or
+/// one at an address the person types.
+enum PairTarget: Identifiable, Hashable {
+    case found(MacBrowser.Found)
+    case typed
+
+    var id: String {
+        switch self {
+        case .found(let mac): "found:\(mac.id)"
+        case .typed: "typed"
+        }
+    }
+}
+
+/// Pairing without the QR code. There is no fingerprint to pin in advance,
+/// so the person compares the one the Mac sent with the one its terminal
+/// shows.
 private struct EnterCodeView: View {
-    let mac: MacBrowser.Found
+    let target: PairTarget
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @State private var typed = ""
+    @State private var connecting = false
+    @State private var name: String?
     @State private var address: ServerAddress?
+    @State private var others: [ServerAddress] = []
     @State private var fingerprint: String?
     @State private var error: String?
     @State private var code = ""
-    @FocusState private var focused: Bool
+    @FocusState private var focus: Field?
+
+    private enum Field { case address, code }
 
     private var cleanCode: String {
         code.uppercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private var isTyped: Bool { target == .typed }
+
+    /// Whether what's typed so far can't be connected to, such as an
+    /// unclosed bracket.
+    private var typedIsInvalid: Bool {
+        !typed.trimmingCharacters(in: .whitespaces).isEmpty && ServerAddress(parsing: typed) == nil
+    }
+
+    private var displayName: String {
+        if let name { return name }
+        switch target {
+        case .found(let mac): return mac.name
+        case .typed: return ServerAddress(parsing: typed)?.host ?? "the Mac"
+        }
     }
 
     var body: some View {
@@ -151,14 +192,14 @@ private struct EnterCodeView: View {
                         } header: {
                             Text("Certificate")
                         } footer: {
-                            Text("This should match the Certificate line in the terminal on \(mac.name). If it doesn't, something else on the network is answering; don't pair.")
+                            Text("This should match the Certificate line in the terminal on \(displayName). If it doesn't, something else is answering; don't pair.")
                         }
                         Section {
                             TextField("XXXX-XXXX", text: $code)
                                 .font(.title3.monospaced())
                                 .textInputAutocapitalization(.characters)
                                 .autocorrectionDisabled()
-                                .focused($focused)
+                                .focused($focus, equals: .code)
                                 .onSubmit(pair)
                         } header: {
                             Text("Pairing code")
@@ -168,59 +209,107 @@ private struct EnterCodeView: View {
                         if let e = app.pairingError {
                             Section { Text(e).foregroundStyle(Theme.fail) }
                         }
+                    } else if isTyped && !connecting {
+                        Section {
+                            TextField("mac.tailnet.ts.net", text: $typed)
+                                .font(.body.monospaced())
+                                .keyboardType(.URL)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .focused($focus, equals: .address)
+                                .onSubmit(connectTyped)
+                        } header: {
+                            Text("Address")
+                        } footer: {
+                            if typedIsInvalid {
+                                Text("That isn't an address the app can connect to. Type a host name or IP, such as my-mac.tail1234.ts.net or 100.101.102.103, with :port after it if needed, and brackets around an IPv6 address that has a port.")
+                                    .foregroundStyle(Theme.fail)
+                            } else {
+                                Text("The Mac's IP address or host name, such as its Tailscale address or MagicDNS name. Add :port if sbx-projects api isn't on port \(String(ServerAddress.defaultPort)).")
+                            }
+                        }
+                        if let error {
+                            Section { Text(error).foregroundStyle(Theme.fail) }
+                        }
                     } else if let error {
                         Section { Text(error).foregroundStyle(Theme.fail) }
                     } else {
-                        Section { HStack { ProgressView(); Text("Connecting to \(mac.name)").foregroundStyle(Theme.muted) } }
+                        Section { HStack { ProgressView(); Text("Connecting to \(displayName)").foregroundStyle(Theme.muted) } }
                     }
                 }
                 .listRowBackground(Theme.panel)
             }
             .themedList()
-            .navigationTitle(mac.name)
+            .navigationTitle(isTyped && address == nil ? "Enter an Address" : displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if app.pairing {
+                    if app.pairing || connecting {
                         ProgressView()
+                    } else if isTyped && fingerprint == nil {
+                        Button("Connect", action: connectTyped).disabled(ServerAddress(parsing: typed) == nil)
                     } else {
                         Button("Pair", action: pair).disabled(cleanCode.count != 8 || fingerprint == nil)
                     }
                 }
             }
-            .task { await connect() }
+            .task {
+                switch target {
+                case .found(let mac):
+                    do {
+                        let a = try await MacBrowser.resolve(mac.endpoint)
+                        await connect(to: a)
+                    } catch {
+                        self.error = "Couldn't connect to \(displayName): \(error.localizedDescription)"
+                    }
+                case .typed:
+                    focus = .address
+                }
+            }
             .onChange(of: app.server) { _, server in
                 if server != nil { dismiss() }
             }
         }
     }
 
-    private func connect() async {
+    private func connectTyped() {
+        guard let a = ServerAddress(parsing: typed), !connecting else { return }
+        connecting = true
+        Task {
+            await connect(to: a)
+            connecting = false
+            if fingerprint == nil { focus = .address }
+        }
+    }
+
+    private func connect(to a: ServerAddress) async {
         app.pairingError = nil
+        error = nil
         do {
-            let a = try await MacBrowser.resolve(mac.endpoint)
             let c = APIClient(address: a, fingerprint: nil, token: nil)
-            let info = try await c.serverInfo(timeout: 6)
+            let info = try await c.serverInfo(timeout: 8)
             guard let fp = c.seenFingerprint, fp.hasPrefix(info.id) else {
-                error = "\(mac.name) didn't present the certificate it advertises."
+                error = "\(displayName) didn't present the certificate it advertises."
                 return
             }
+            name = info.name
             if !info.pairing {
-                error = "Pairing isn't open on \(mac.name). Run sbx-projects api --pair there, then try again."
+                error = "Pairing isn't open on \(info.name). Run sbx-projects api --pair there, then try again."
                 return
             }
             address = a
+            others = info.addresses(port: a.port)
             fingerprint = fp
-            focused = true
+            focus = .code
         } catch {
-            self.error = "Couldn't connect to \(mac.name): \(error.localizedDescription)"
+            self.error = "Couldn't connect to \(displayName): \(error.localizedDescription)"
         }
     }
 
     private func pair() {
         guard let address, let fingerprint, cleanCode.count == 8 else { return }
-        Task { await app.pair(address: address, fingerprint: fingerprint, code: cleanCode) }
+        Task { await app.pair(address: address, fingerprint: fingerprint, code: cleanCode, others: others, typed: isTyped) }
     }
 }
 

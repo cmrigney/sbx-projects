@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -139,6 +140,90 @@ func skippedInterface(name string) bool {
 		}
 	}
 	return false
+}
+
+// tailscaleCGNAT is the range Tailscale gives each machine its IPv4
+// address from.
+var tailscaleCGNAT = &net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+// tailscaleBins are where the tailscale command is: on the PATH, or inside
+// the Mac app, which doesn't put it on the PATH.
+var tailscaleBins = []string{"tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"}
+
+// TailscaleAddrs lists the addresses a phone on the same tailnet can reach
+// this machine at, away from the LAN: its Tailscale IPv4 address, then its
+// MagicDNS name. It asks the tailscale command and, without one, falls back
+// to an interface address in Tailscale's range. It lists nothing when
+// Tailscale isn't running.
+func TailscaleAddrs(ctx context.Context) []string {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for _, bin := range tailscaleBins {
+		path, err := exec.LookPath(bin)
+		if err != nil {
+			continue
+		}
+		out, err := exec.CommandContext(ctx, path, "status", "--json").Output()
+		if err != nil {
+			// Installed but not running, or not logged in.
+			return nil
+		}
+		return parseTailscaleStatus(out)
+	}
+	return tailscaleInterfaceAddrs()
+}
+
+// parseTailscaleStatus picks this machine's addresses out of
+// tailscale status --json.
+func parseTailscaleStatus(data []byte) []string {
+	var st struct {
+		BackendState string
+		Self         *struct {
+			DNSName      string
+			TailscaleIPs []string
+		}
+		CurrentTailnet *struct {
+			MagicDNSEnabled bool
+		}
+	}
+	if json.Unmarshal(data, &st) != nil || st.BackendState != "Running" || st.Self == nil {
+		return nil
+	}
+	var out []string
+	for _, s := range st.Self.TailscaleIPs {
+		if ip := net.ParseIP(s); ip != nil && ip.To4() != nil {
+			out = append(out, ip.String())
+		}
+	}
+	magicDNS := st.CurrentTailnet == nil || st.CurrentTailnet.MagicDNSEnabled
+	if name := strings.TrimSuffix(st.Self.DNSName, "."); name != "" && magicDNS {
+		out = append(out, name)
+	}
+	return out
+}
+
+func tailscaleInterfaceAddrs() []string {
+	as, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, a := range as {
+		if n, ok := a.(*net.IPNet); ok && tailscaleCGNAT.Contains(n.IP) {
+			out = append(out, n.IP.To4().String())
+		}
+	}
+	return out
+}
+
+// Hosts lists every address the apps can reach this machine at: the LAN
+// first, then Tailscale. When the server listens on one address, that is
+// the only one.
+func Hosts(ctx context.Context, listen net.IP) []string {
+	if listen != nil && !listen.IsUnspecified() {
+		return []string{listen.String()}
+	}
+	return append(LANAddrs(), TailscaleAddrs(ctx)...)
 }
 
 // ServiceType is the Bonjour service the app browses for.

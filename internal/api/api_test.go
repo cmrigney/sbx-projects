@@ -629,3 +629,25 @@ func TestNames(t *testing.T) {
 		}
 	}
 }
+
+func TestServerListsItsAddressesToPairedDevicesAndWhilePairing(t *testing.T) {
+	f := newFixture(t, nil)
+	f.srvHandler.Hosts = func(context.Context) []string {
+		return []string{"192.168.1.20", "100.101.102.103", "mac.tail1234.ts.net"}
+	}
+	var info struct{ Hosts []string }
+
+	if f.do(t, "GET", "/v1/server", "", &info); len(info.Hosts) != 3 {
+		t.Fatalf("a paired device should see the addresses: %q", info.Hosts)
+	}
+	token := f.token
+	f.token = ""
+	if f.do(t, "GET", "/v1/server", "", &info); len(info.Hosts) != 0 {
+		t.Fatalf("a stranger shouldn't see the addresses: %q", info.Hosts)
+	}
+	f.devs.OpenPairing(time.Minute, nil)
+	if f.do(t, "GET", "/v1/server", "", &info); len(info.Hosts) != 3 {
+		t.Fatalf("a device pairing should see the addresses: %q", info.Hosts)
+	}
+	f.token = token
+}

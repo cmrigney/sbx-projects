@@ -38,6 +38,9 @@ type Server struct {
 	ProjectsDir string
 	// Speech transcribes dictation from the Wio Terminal. Nil turns it off.
 	Speech Transcriber
+	// Hosts lists the addresses the apps can reach this server at, so
+	// they learn new ones without pairing again. Nil lists none.
+	Hosts func(context.Context) []string
 
 	// making holds one new project at a time.
 	making sync.Mutex
@@ -129,7 +132,15 @@ type deviceKey struct{}
 var recheckEvery = 5 * time.Second
 
 func (s *Server) server(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"id": s.ID, "name": s.Name, "version": Version, "pairing": s.Devices.Pairing()})
+	// Addresses only for paired devices and while pairing, as this needs
+	// no token and they name the tailnet.
+	hosts := []string{}
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	_, paired := s.Devices.Authenticate(token)
+	if s.Hosts != nil && (paired || s.Devices.Pairing()) {
+		hosts = s.Hosts(r.Context())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": s.ID, "name": s.Name, "version": Version, "pairing": s.Devices.Pairing(), "hosts": hosts})
 }
 
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {

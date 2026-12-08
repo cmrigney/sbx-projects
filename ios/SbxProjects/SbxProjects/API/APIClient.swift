@@ -5,12 +5,72 @@ nonisolated struct ServerAddress: Codable, Sendable, Hashable {
     var host: String
     var port: Int
 
-    var baseURL: URL {
+    /// Always builds, as every address is checked when it is made.
+    var baseURL: URL { Self.url(host: host, port: port)! }
+
+    private static func url(host: String, port: Int) -> URL? {
+        // Brackets only go around an IPv6 address, which is kept without
+        // them; the others would end the host early.
+        guard !host.isEmpty, !host.contains(where: { "[]/?#@ ".contains($0) }) else { return nil }
         let h = host.contains(":") ? "[\(host)]" : host
-        return URL(string: "https://\(h):\(port)")!
+        guard let url = URL(string: "https://\(h):\(port)"), url.host != nil else { return nil }
+        return url
     }
 
     var display: String { "\(host):\(port)" }
+
+    /// The address the Mac listens on unless told otherwise.
+    static let defaultPort = 7443
+
+    /// Reads an address as a person types it: a host name or IP, with or
+    /// without a port, a scheme or a trailing path.
+    init?(parsing text: String, defaultPort: Int = ServerAddress.defaultPort) {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for scheme in ["https://", "http://"] where s.lowercased().hasPrefix(scheme) {
+            s.removeFirst(scheme.count)
+        }
+        if let slash = s.firstIndex(of: "/") {
+            s = String(s[..<slash])
+        }
+        var host = s
+        var port = defaultPort
+        if s.hasPrefix("[") {
+            // [IPv6] or [IPv6]:port
+            guard let close = s.firstIndex(of: "]") else { return nil }
+            host = String(s[s.index(after: s.startIndex)..<close])
+            let rest = s[s.index(after: close)...]
+            if !rest.isEmpty {
+                guard rest.hasPrefix(":"), let p = Int(rest.dropFirst()) else { return nil }
+                port = p
+            }
+        } else if s.filter({ $0 == ":" }).count == 1, let colon = s.firstIndex(of: ":") {
+            host = String(s[..<colon])
+            guard let p = Int(s[s.index(after: colon)...]) else { return nil }
+            port = p
+        }
+        self.init(host: host.lowercased(), port: port)
+    }
+
+    /// Nil when the host and port don't make a URL the app can connect to,
+    /// as with a stray bracket typed in.
+    init?(host: String, port: Int) {
+        guard (1...65535).contains(port), Self.url(host: host, port: port) != nil else { return nil }
+        self.host = host
+        self.port = port
+    }
+
+    /// Whether this is a private IPv4 address on a home or office network,
+    /// which changes as the Mac moves between networks. Tailscale addresses
+    /// and host names stay put.
+    var isLAN: Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        guard parts.count == 4 else { return false }
+        switch (parts[0], parts[1]) {
+        case (10, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        default: return false
+        }
+    }
 }
 
 nonisolated enum APIError: LocalizedError {
