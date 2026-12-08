@@ -304,7 +304,7 @@ nonisolated struct ServerInfo: Codable, Sendable {
     let hosts: [String]?
 
     func addresses(port: Int) -> [ServerAddress] {
-        (hosts ?? []).map { ServerAddress(host: $0, port: port) }
+        (hosts ?? []).compactMap { ServerAddress(host: $0, port: port) }
     }
 }
 

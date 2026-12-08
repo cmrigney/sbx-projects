@@ -226,7 +226,7 @@ final class AppModel {
         pairing = true
         defer { pairing = false }
         pairingError = nil
-        let addresses = p.hosts.map { ServerAddress(host: $0, port: p.port) }
+        let addresses = p.hosts.compactMap { ServerAddress(host: $0, port: p.port) }
         let (answer, failures) = await Reach.first(of: addresses, fingerprint: p.fingerprint, timeout: 6)
         guard let answer else {
             var message = "Couldn't reach \(p.name). Check that your iPhone is on the same Wi-Fi network as the Mac or on the same tailnet, and that Local Network access is on for sbx-projects in Settings."
@@ -237,27 +237,31 @@ final class AppModel {
             return
         }
         await pair(client: APIClient(address: answer.address, fingerprint: p.fingerprint, token: nil),
-                   fingerprint: p.fingerprint, code: p.code, others: addresses + answer.info.addresses(port: p.port))
+                   fingerprint: p.fingerprint, code: p.code, others: addresses + answer.info.addresses(port: p.port), entered: [])
     }
 
     /// Pairs with a Mac found on the network or typed in, using the code
     /// shown in its terminal. The fingerprint is the one the person was
-    /// shown; others are the Mac's other addresses.
-    func pair(address: ServerAddress, fingerprint: String, code: String, others: [ServerAddress] = []) async {
+    /// shown; others are the Mac's other addresses. typed says the address
+    /// was typed in, so it is kept whatever the Mac reports.
+    func pair(address: ServerAddress, fingerprint: String, code: String, others: [ServerAddress] = [], typed: Bool = false) async {
         pairing = true
         defer { pairing = false }
         pairingError = nil
-        await pair(client: APIClient(address: address, fingerprint: fingerprint, token: nil), fingerprint: fingerprint, code: code, others: others)
+        await pair(client: APIClient(address: address, fingerprint: fingerprint, token: nil), fingerprint: fingerprint, code: code,
+                   others: others, entered: typed ? [address] : [])
     }
 
-    private func pair(client c: APIClient, fingerprint: String, code: String, others: [ServerAddress]) async {
+    private func pair(client c: APIClient, fingerprint: String, code: String, others: [ServerAddress], entered: Set<ServerAddress>) async {
         do {
             let r = try await c.pair(code: code, device: deviceName)
             guard fingerprint.hasPrefix(r.server.id) else { throw APIError.wrongCertificate }
             Keychain.setToken(r.token, for: r.server.id)
             // Pairing again keeps the addresses typed in or from Tailscale.
-            let kept = servers.first { $0.id == r.server.id }?.addresses.filter { !$0.isLAN } ?? []
-            let s = PairedServer(id: r.server.id, name: r.server.name, fingerprint: fingerprint, addresses: [c.address] + others + kept)
+            let old = servers.first { $0.id == r.server.id }
+            let kept = old?.addresses.filter { !$0.isLAN || old?.entered.contains($0) == true } ?? []
+            let s = PairedServer(id: r.server.id, name: r.server.name, fingerprint: fingerprint,
+                                 addresses: [c.address] + others + kept, entered: entered.union(old?.entered ?? []))
             // Pairing again with a Mac replaces it where it was in the list.
             if let i = servers.firstIndex(where: { $0.id == s.id }) {
                 servers[i] = s

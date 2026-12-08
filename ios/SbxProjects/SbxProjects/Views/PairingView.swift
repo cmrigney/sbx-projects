@@ -166,6 +166,12 @@ private struct EnterCodeView: View {
 
     private var isTyped: Bool { target == .typed }
 
+    /// Whether what's typed so far can't be connected to, such as an
+    /// unclosed bracket.
+    private var typedIsInvalid: Bool {
+        !typed.trimmingCharacters(in: .whitespaces).isEmpty && ServerAddress(parsing: typed) == nil
+    }
+
     private var displayName: String {
         if let name { return name }
         switch target {
@@ -215,7 +221,12 @@ private struct EnterCodeView: View {
                         } header: {
                             Text("Address")
                         } footer: {
-                            Text("The Mac's IP address or host name, such as its Tailscale address or MagicDNS name. Add :port if sbx-projects api isn't on port \(String(ServerAddress.defaultPort)).")
+                            if typedIsInvalid {
+                                Text("That isn't an address the app can connect to. Type a host name or IP, such as my-mac.tail1234.ts.net or 100.101.102.103, with :port after it if needed, and brackets around an IPv6 address that has a port.")
+                                    .foregroundStyle(Theme.fail)
+                            } else {
+                                Text("The Mac's IP address or host name, such as its Tailscale address or MagicDNS name. Add :port if sbx-projects api isn't on port \(String(ServerAddress.defaultPort)).")
+                            }
                         }
                         if let error {
                             Section { Text(error).foregroundStyle(Theme.fail) }
@@ -298,7 +309,7 @@ private struct EnterCodeView: View {
 
     private func pair() {
         guard let address, let fingerprint, cleanCode.count == 8 else { return }
-        Task { await app.pair(address: address, fingerprint: fingerprint, code: cleanCode, others: others) }
+        Task { await app.pair(address: address, fingerprint: fingerprint, code: cleanCode, others: others, typed: isTyped) }
     }
 }
 

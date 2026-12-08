@@ -14,18 +14,24 @@ nonisolated struct PairedServer: Codable, Sendable, Hashable, Identifiable {
     /// as its LAN address, Tailscale address and MagicDNS name. The one that
     /// last answered is first. Never empty.
     private(set) var addresses: [ServerAddress]
+    /// The addresses the person typed in. They stay in addresses whatever
+    /// the Mac reports, as one can be a private IP the Mac doesn't know it
+    /// is reached at, such as through a router onto another network.
+    private(set) var entered: Set<ServerAddress>
 
     /// The address the app uses until it stops answering.
     var address: ServerAddress { addresses[0] }
 
-    /// The most addresses kept, so ones from old networks don't pile up.
+    /// The most addresses kept besides those typed in, so ones from old
+    /// networks don't pile up.
     private static let maxAddresses = 8
 
-    init(id: String, name: String, fingerprint: String, addresses: [ServerAddress]) {
+    init(id: String, name: String, fingerprint: String, addresses: [ServerAddress], entered: Set<ServerAddress> = []) {
         self.id = id
         self.name = name
         self.fingerprint = fingerprint
-        self.addresses = Self.unique(addresses)
+        self.entered = entered
+        self.addresses = Self.unique(addresses, entered: entered)
     }
 
     /// Puts the address that answered first. With the Mac's own list of
@@ -37,21 +43,33 @@ nonisolated struct PairedServer: Codable, Sendable, Hashable, Identifiable {
         // An empty list means the Mac didn't say, such as for a device it
         // has signed out.
         if let hosts, !hosts.isEmpty {
-            next += hosts.map { ServerAddress(host: $0, port: address.port) }
-            next += addresses.filter { !$0.isLAN }
+            next += hosts.compactMap { ServerAddress(host: $0, port: address.port) }
+            next += addresses.filter { !$0.isLAN || entered.contains($0) }
         } else {
             next += addresses
         }
-        addresses = Self.unique(next)
+        addresses = Self.unique(next, entered: entered)
     }
 
-    private static func unique(_ list: [ServerAddress]) -> [ServerAddress] {
+    /// Drops repeats, and all but maxAddresses of the addresses not typed
+    /// in. Typed ones missing from the list go at the end.
+    private static func unique(_ list: [ServerAddress], entered: Set<ServerAddress>) -> [ServerAddress] {
         var seen = Set<ServerAddress>()
-        return Array(list.filter { seen.insert($0).inserted }.prefix(maxAddresses))
+        var others = 0
+        var out: [ServerAddress] = []
+        for a in list + entered.sorted(by: { $0.display < $1.display }) where seen.insert(a).inserted {
+            if entered.contains(a) {
+                out.append(a)
+            } else if others < maxAddresses {
+                out.append(a)
+                others += 1
+            }
+        }
+        return out
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, fingerprint, addresses
+        case id, name, fingerprint, addresses, entered
         /// Where the one address lived before there could be several.
         case address
     }
@@ -63,6 +81,7 @@ nonisolated struct PairedServer: Codable, Sendable, Hashable, Identifiable {
         fingerprint = try c.decode(String.self, forKey: .fingerprint)
         let list = try c.decodeIfPresent([ServerAddress].self, forKey: .addresses) ?? []
         addresses = list.isEmpty ? [try c.decode(ServerAddress.self, forKey: .address)] : list
+        entered = try c.decodeIfPresent(Set<ServerAddress>.self, forKey: .entered) ?? []
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -71,6 +90,7 @@ nonisolated struct PairedServer: Codable, Sendable, Hashable, Identifiable {
         try c.encode(name, forKey: .name)
         try c.encode(fingerprint, forKey: .fingerprint)
         try c.encode(addresses, forKey: .addresses)
+        try c.encode(entered, forKey: .entered)
     }
 }
 
@@ -292,7 +312,11 @@ final class MacBrowser {
                     switch state {
                     case .ready:
                         if case .hostPort(let host, let port)? = conn.currentPath?.remoteEndpoint {
-                            once.run { cont.resume(returning: ServerAddress(host: hostString(host), port: Int(port.rawValue))) }
+                            if let a = ServerAddress(host: hostString(host), port: Int(port.rawValue)) {
+                                once.run { cont.resume(returning: a) }
+                            } else {
+                                once.run { cont.resume(throwing: URLError(.cannotFindHost)) }
+                            }
                         } else {
                             once.run { cont.resume(throwing: URLError(.cannotFindHost)) }
                         }

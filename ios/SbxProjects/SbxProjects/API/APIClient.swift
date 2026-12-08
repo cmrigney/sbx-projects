@@ -5,9 +5,16 @@ nonisolated struct ServerAddress: Codable, Sendable, Hashable {
     var host: String
     var port: Int
 
-    var baseURL: URL {
+    /// Always builds, as every address is checked when it is made.
+    var baseURL: URL { Self.url(host: host, port: port)! }
+
+    private static func url(host: String, port: Int) -> URL? {
+        // Brackets only go around an IPv6 address, which is kept without
+        // them; the others would end the host early.
+        guard !host.isEmpty, !host.contains(where: { "[]/?#@ ".contains($0) }) else { return nil }
         let h = host.contains(":") ? "[\(host)]" : host
-        return URL(string: "https://\(h):\(port)")!
+        guard let url = URL(string: "https://\(h):\(port)"), url.host != nil else { return nil }
+        return url
     }
 
     var display: String { "\(host):\(port)" }
@@ -27,8 +34,9 @@ nonisolated struct ServerAddress: Codable, Sendable, Hashable {
         }
         var host = s
         var port = defaultPort
-        if s.hasPrefix("["), let close = s.firstIndex(of: "]") {
+        if s.hasPrefix("[") {
             // [IPv6] or [IPv6]:port
+            guard let close = s.firstIndex(of: "]") else { return nil }
             host = String(s[s.index(after: s.startIndex)..<close])
             let rest = s[s.index(after: close)...]
             if !rest.isEmpty {
@@ -40,12 +48,13 @@ nonisolated struct ServerAddress: Codable, Sendable, Hashable {
             guard let p = Int(s[s.index(after: colon)...]) else { return nil }
             port = p
         }
-        guard !host.isEmpty, !host.contains(" "), (1...65535).contains(port) else { return nil }
-        self.host = host.lowercased()
-        self.port = port
+        self.init(host: host.lowercased(), port: port)
     }
 
-    init(host: String, port: Int) {
+    /// Nil when the host and port don't make a URL the app can connect to,
+    /// as with a stray bracket typed in.
+    init?(host: String, port: Int) {
+        guard (1...65535).contains(port), Self.url(host: host, port: port) != nil else { return nil }
         self.host = host
         self.port = port
     }
