@@ -93,6 +93,9 @@ final class AppModel {
     }
 
     private func runStream() async {
+        // Start from whichever address answers first, which also picks up
+        // addresses the Mac has gained since the app last asked.
+        _ = await findRoute()
         var failures = 0
         while !Task.isCancelled, let client {
             if connection != .live {
@@ -114,8 +117,9 @@ final class AppModel {
                 if Task.isCancelled { return }
                 failures += 1
                 connection = .offline(error.localizedDescription)
-                // The Mac may have a new address on the network.
-                if failures >= 2, await rediscover() {
+                // The Mac may be reachable at another address, or have a new
+                // one on the network.
+                if failures >= 2, await findRoute() {
                     continue
                 }
             }
@@ -170,36 +174,50 @@ final class AppModel {
         }
     }
 
-    /// Looks for the paired Mac on the network and switches to its current
-    /// address. Returns whether the address changed.
-    private func rediscover() async -> Bool {
-        guard var server else { return false }
+    /// Asks all of the shown Mac's addresses at once and switches to the
+    /// first that answers, looking for the Mac over Bonjour when none does.
+    /// Keeps the addresses the Mac says it has. Returns whether the address
+    /// in use changed.
+    private func findRoute() async -> Bool {
+        guard let server, let token = Keychain.token(for: server.id) else { return false }
+        var answer = await Reach.first(of: server.addresses, fingerprint: server.fingerprint, token: token, timeout: 4).answer
+        if answer == nil, !Task.isCancelled, let found = await bonjourAddress(of: server.id) {
+            answer = await Reach.first(of: [found], fingerprint: server.fingerprint, token: token, timeout: 4).answer
+        }
+        guard let answer, !Task.isCancelled, var updated = self.server, updated.id == server.id else { return false }
+        let before = updated.address
+        updated.reached(at: answer.address, reported: answer.info.hosts)
+        guard updated != self.server else { return false }
+        self.server = updated
+        servers = servers.map { $0.id == updated.id ? updated : $0 }
+        save()
+        guard updated.address != before else { return false }
+        makeClient()
+        return true
+    }
+
+    /// Looks for a Mac on the local network and returns its address.
+    private func bonjourAddress(of serverID: String) async -> ServerAddress? {
         // Its own browser, so it doesn't stop the one the pairing screen
         // shows while another Mac is being paired.
         let browser = MacBrowser()
         browser.start()
         defer { browser.stop() }
         for _ in 0..<10 {
-            if let mac = browser.found.first(where: { $0.serverID == server.id }) {
-                guard let address = try? await MacBrowser.resolve(mac.endpoint), address != server.address else { return false }
-                guard !Task.isCancelled, self.server?.id == server.id else { return false }
-                server.address = address
-                self.server = server
-                servers = servers.map { $0.id == server.id ? server : $0 }
-                save()
-                makeClient()
-                return true
+            if let mac = browser.found.first(where: { $0.serverID == serverID }) {
+                return try? await MacBrowser.resolve(mac.endpoint)
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        return false
+        return nil
     }
 
     // MARK: Pairing
 
     var deviceName: String { UIDevice.current.name }
 
-    /// Pairs with the Mac whose QR code was scanned.
+    /// Pairs with the Mac whose QR code was scanned, through whichever of
+    /// its addresses answers first.
     func pair(link: String) async {
         guard let p = PairingLink(string: link) else {
             pairingError = "That isn't a pairing code from sbx-projects api."
@@ -208,41 +226,38 @@ final class AppModel {
         pairing = true
         defer { pairing = false }
         pairingError = nil
-        var failures: [String] = []
-        for host in p.hosts {
-            let address = ServerAddress(host: host, port: p.port)
-            let c = APIClient(address: address, fingerprint: p.fingerprint, token: nil)
-            do {
-                _ = try await c.serverInfo(timeout: 4)
-            } catch {
-                let ns = error as NSError
-                failures.append("\(address.display): \(error.localizedDescription) (\(ns.domain) \(ns.code))")
-                continue
+        let addresses = p.hosts.map { ServerAddress(host: $0, port: p.port) }
+        let (answer, failures) = await Reach.first(of: addresses, fingerprint: p.fingerprint, timeout: 6)
+        guard let answer else {
+            var message = "Couldn't reach \(p.name). Check that your iPhone is on the same Wi-Fi network as the Mac or on the same tailnet, and that Local Network access is on for sbx-projects in Settings."
+            if !failures.isEmpty {
+                message += "\n\n" + Reach.describe(failures)
             }
-            await pair(client: c, fingerprint: p.fingerprint, code: p.code)
+            pairingError = message
             return
         }
-        pairingError = "Couldn't reach \(p.name). Check that your iPhone is on the same Wi-Fi network as the Mac, and that Local Network access is on for sbx-projects in Settings."
-        if !failures.isEmpty {
-            pairingError! += "\n\n" + failures.joined(separator: "\n")
-        }
+        await pair(client: APIClient(address: answer.address, fingerprint: p.fingerprint, token: nil),
+                   fingerprint: p.fingerprint, code: p.code, others: addresses + answer.info.addresses(port: p.port))
     }
 
-    /// Pairs with a Mac found on the network, using the code shown in its
-    /// terminal. The fingerprint is the one the person was shown.
-    func pair(address: ServerAddress, fingerprint: String, code: String) async {
+    /// Pairs with a Mac found on the network or typed in, using the code
+    /// shown in its terminal. The fingerprint is the one the person was
+    /// shown; others are the Mac's other addresses.
+    func pair(address: ServerAddress, fingerprint: String, code: String, others: [ServerAddress] = []) async {
         pairing = true
         defer { pairing = false }
         pairingError = nil
-        await pair(client: APIClient(address: address, fingerprint: fingerprint, token: nil), fingerprint: fingerprint, code: code)
+        await pair(client: APIClient(address: address, fingerprint: fingerprint, token: nil), fingerprint: fingerprint, code: code, others: others)
     }
 
-    private func pair(client c: APIClient, fingerprint: String, code: String) async {
+    private func pair(client c: APIClient, fingerprint: String, code: String, others: [ServerAddress]) async {
         do {
             let r = try await c.pair(code: code, device: deviceName)
             guard fingerprint.hasPrefix(r.server.id) else { throw APIError.wrongCertificate }
             Keychain.setToken(r.token, for: r.server.id)
-            let s = PairedServer(id: r.server.id, name: r.server.name, fingerprint: fingerprint, address: c.address)
+            // Pairing again keeps the addresses typed in or from Tailscale.
+            let kept = servers.first { $0.id == r.server.id }?.addresses.filter { !$0.isLAN } ?? []
+            let s = PairedServer(id: r.server.id, name: r.server.name, fingerprint: fingerprint, addresses: [c.address] + others + kept)
             // Pairing again with a Mac replaces it where it was in the list.
             if let i = servers.firstIndex(where: { $0.id == s.id }) {
                 servers[i] = s

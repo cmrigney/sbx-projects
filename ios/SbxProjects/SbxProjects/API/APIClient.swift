@@ -11,6 +11,57 @@ nonisolated struct ServerAddress: Codable, Sendable, Hashable {
     }
 
     var display: String { "\(host):\(port)" }
+
+    /// The address the Mac listens on unless told otherwise.
+    static let defaultPort = 7443
+
+    /// Reads an address as a person types it: a host name or IP, with or
+    /// without a port, a scheme or a trailing path.
+    init?(parsing text: String, defaultPort: Int = ServerAddress.defaultPort) {
+        var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        for scheme in ["https://", "http://"] where s.lowercased().hasPrefix(scheme) {
+            s.removeFirst(scheme.count)
+        }
+        if let slash = s.firstIndex(of: "/") {
+            s = String(s[..<slash])
+        }
+        var host = s
+        var port = defaultPort
+        if s.hasPrefix("["), let close = s.firstIndex(of: "]") {
+            // [IPv6] or [IPv6]:port
+            host = String(s[s.index(after: s.startIndex)..<close])
+            let rest = s[s.index(after: close)...]
+            if !rest.isEmpty {
+                guard rest.hasPrefix(":"), let p = Int(rest.dropFirst()) else { return nil }
+                port = p
+            }
+        } else if s.filter({ $0 == ":" }).count == 1, let colon = s.firstIndex(of: ":") {
+            host = String(s[..<colon])
+            guard let p = Int(s[s.index(after: colon)...]) else { return nil }
+            port = p
+        }
+        guard !host.isEmpty, !host.contains(" "), (1...65535).contains(port) else { return nil }
+        self.host = host.lowercased()
+        self.port = port
+    }
+
+    init(host: String, port: Int) {
+        self.host = host
+        self.port = port
+    }
+
+    /// Whether this is a private IPv4 address on a home or office network,
+    /// which changes as the Mac moves between networks. Tailscale addresses
+    /// and host names stay put.
+    var isLAN: Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false).compactMap { UInt8($0) }
+        guard parts.count == 4 else { return false }
+        switch (parts[0], parts[1]) {
+        case (10, _), (192, 168), (169, 254): return true
+        case (172, 16...31): return true
+        default: return false
+        }
+    }
 }
 
 nonisolated enum APIError: LocalizedError {

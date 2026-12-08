@@ -298,6 +298,14 @@ nonisolated struct ServerInfo: Codable, Sendable {
     let name: String
     let version: Int
     let pairing: Bool
+    /// Every address the Mac can be reached at, LAN then Tailscale, all on
+    /// the port this answer came from. Only sent to paired devices and
+    /// while pairing, and missing from older Macs.
+    let hosts: [String]?
+
+    func addresses(port: Int) -> [ServerAddress] {
+        (hosts ?? []).map { ServerAddress(host: $0, port: port) }
+    }
 }
 
 nonisolated struct PairResponse: Codable, Sendable {

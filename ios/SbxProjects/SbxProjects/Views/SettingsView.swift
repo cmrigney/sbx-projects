@@ -43,6 +43,17 @@ struct SettingsView: View {
                             LabeledContent("Address") {
                                 Text(server.address.display).font(.body.monospaced())
                             }
+                            if server.addresses.count > 1 {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Also tries")
+                                    ForEach(server.addresses.dropFirst(), id: \.self) { a in
+                                        Text(a.display)
+                                            .font(.footnote.monospaced())
+                                            .foregroundStyle(Theme.muted)
+                                            .textSelection(.enabled)
+                                    }
+                                }
+                            }
                             LabeledContent("Status", value: status)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Certificate")

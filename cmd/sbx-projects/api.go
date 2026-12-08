@@ -133,16 +133,15 @@ func serveAPI(devices *api.Devices, dir, dbPath, sbxBin string, demo bool, liste
 	port := ln.Addr().(*net.TCPAddr).Port
 	go mon.Run(ctx)
 
-	addrs := api.LANAddrs()
-	if ip := ln.Addr().(*net.TCPAddr).IP; !ip.IsUnspecified() {
-		addrs = []string{ip.String()}
-	}
+	listenIP := ln.Addr().(*net.TCPAddr).IP
+	srv.Hosts = func(ctx context.Context) []string { return api.Hosts(ctx, listenIP) }
+	addrs := srv.Hosts(ctx)
 	fmt.Printf("sbx-projects API for %s\n", name)
 	for _, a := range addrs {
 		fmt.Printf("  https://%s:%d\n", a, port)
 	}
 	if len(addrs) == 0 {
-		fmt.Printf("  No LAN address found; listening on %s\n", ln.Addr())
+		fmt.Printf("  No LAN or Tailscale address found; listening on %s\n", ln.Addr())
 	}
 	fmt.Printf("  Certificate %s\n", api.FormatFingerprint(fp)[:47]+"…")
 	if _, err := api.Advertise(ctx, name, port, []string{"id=" + srv.ID, "v=" + strconv.Itoa(api.Version)}); err != nil {

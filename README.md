@@ -202,17 +202,13 @@ Your phone and Mac need to be on the same network. Drop `--demo` to use your rea
 
 ### Away from home, over Tailscale
 
-With [Tailscale](https://tailscale.com) on both the Mac and the phone, the app can reach your Mac from anywhere. The QR code normally carries only the Mac's LAN addresses, so pair through the Mac's Tailscale address instead: listening on one address puts just that address in the code.
+With [Tailscale](https://tailscale.com) on both the Mac and the phone, the app reaches your Mac from anywhere. When Tailscale is running on the Mac, `sbx-projects api` lists its Tailscale address and MagicDNS name after its LAN addresses, and puts them all in the QR code. It finds them with the `tailscale` command, or inside the Mac app from Tailscale, which doesn't put that command on your `PATH`.
 
-```sh
-./sbx-projects api --pair --listen "$(tailscale ip -4):7443"
-```
+The app keeps every address it has for a Mac and asks them all at once, using whichever answers first, so it switches between the LAN and Tailscale by itself as you come and go. Each time it connects, the Mac tells it the addresses it has now, so a new LAN address or Tailscale being turned on later reaches the phone without pairing again. Settings shows the address in use and the others it tries.
 
-The Mac app from Tailscale doesn't put `tailscale` on your `PATH`, so use `/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4` instead, or copy the `100.x.y.z` address from Tailscale's menu. Check that the address `api` prints is that one, then scan the code with Tailscale connected on the phone.
+To pair while you're away from the Mac's network, choose **Enter an address** on the pairing screen and type its Tailscale address or MagicDNS name, such as `my-mac.tail1234.ts.net` (add `:port` if it isn't on `7443`). Check that the certificate the app shows matches the one in the terminal, then type the code.
 
-Once paired, stop the server and start it again without `--listen`, so it serves the LAN too. The phone keeps the Tailscale address, which works at home and away while Tailscale is on. If the phone can't reach it twice while it can see the Mac on the LAN, it switches to the LAN address, such as when Tailscale is off at home. Pair the same way again to go back.
-
-If pairing says it couldn't reach the Mac, open `https://100.x.y.z:7443` in Safari on the phone. A certificate warning means the network is fine; a page that never loads means the phone and Mac aren't connected through Tailscale.
+If the app can't reach the Mac, the error lists each address it tried and why. Open `https://100.x.y.z:7443` in Safari on the phone to tell a network problem from one in the app: a certificate warning means the network is fine; a page that never loads means the phone and Mac aren't connected through Tailscale.
 
 ### In a browser
 
@@ -258,17 +254,17 @@ task web:dev  # hot reload, proxying /v1 to sbx-projects api on :7443
 
 Flags: `--listen` (default `:7443`), `--name` (what the app calls this Mac, the host name by default), `--projects-dir` (where projects started from a phone go, `~/Projects` by default), `--pair`, and the TUI's `--db`, `--sbx`, `--demo`, `--log` and `--log-level`. Pairing opens by itself while no phone is paired. The server writes its own debug log, printed with its addresses, which also records the HTTP server's errors; connections from clients that reject the certificate are only logged at `--log-level debug`.
 
-- **Pairing.** The terminal shows a QR code and an 8-character code, valid once for 5 minutes. The QR code carries the Mac's addresses and its certificate's fingerprint. Five wrong codes close pairing.
+- **Pairing.** The terminal shows a QR code and an 8-character code, valid once for 5 minutes. The QR code carries the Mac's LAN and Tailscale addresses and its certificate's fingerprint. Five wrong codes close pairing.
 - **TLS.** The first run makes a self-signed certificate in `~/.local/share/sbx-projects/api/`. Phones pin its SHA-256 fingerprint, so it is never renewed; deleting it means pairing again.
 - **Tokens.** Each phone gets its own token. Only a hash is kept, in `api/devices.json`. `devices rm` takes effect without a restart.
-- **Finding the Mac.** It is advertised over Bonjour as `_sbxp._tcp` (with `dns-sd` on macOS, `avahi-publish-service` on Linux), so the app finds it again when its address changes.
+- **Finding the Mac.** It is advertised over Bonjour as `_sbxp._tcp` (with `dns-sd` on macOS, `avahi-publish-service` on Linux), so the app finds it again when its address changes. The app also keeps each Mac's other addresses, such as its Tailscale ones, and tries them all at once.
 - **Live updates.** `GET /v1/events` is a server-sent event stream: a snapshot of everything, then each sandbox whose status changes, and how each action ends.
 
 The TUI and the API can run at once. Each probes running sandboxes on its own, and neither overwrites a sandbox the other created. A reply read on the phone stays marked unread in a running TUI until it restarts.
 
 | Endpoint | What it does |
 |---|---|
-| `GET /v1/server`, `POST /v1/pair` | Who this is, and trading a pairing code for a token (no token needed) |
+| `GET /v1/server`, `POST /v1/pair` | Who this is, and trading a pairing code for a token (no token needed). `/v1/server` also lists the Mac's LAN and Tailscale addresses, to paired devices and while pairing is open |
 | `GET /v1/events` | The change stream |
 | `GET /v1/projects`, `GET /v1/sandboxes` | Projects, and every sandbox with its status |
 | `GET /v1/sandboxes/{name}` | One sandbox with its activity, changed files and commits |

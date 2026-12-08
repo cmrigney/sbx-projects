@@ -10,7 +10,68 @@ nonisolated struct PairedServer: Codable, Sendable, Hashable, Identifiable {
     let id: String
     var name: String
     let fingerprint: String
-    var address: ServerAddress
+    /// Everywhere the Mac has been reached or says it can be reached, such
+    /// as its LAN address, Tailscale address and MagicDNS name. The one that
+    /// last answered is first. Never empty.
+    private(set) var addresses: [ServerAddress]
+
+    /// The address the app uses until it stops answering.
+    var address: ServerAddress { addresses[0] }
+
+    /// The most addresses kept, so ones from old networks don't pile up.
+    private static let maxAddresses = 8
+
+    init(id: String, name: String, fingerprint: String, addresses: [ServerAddress]) {
+        self.id = id
+        self.name = name
+        self.fingerprint = fingerprint
+        self.addresses = Self.unique(addresses)
+    }
+
+    /// Puts the address that answered first. With the Mac's own list of
+    /// addresses, that list replaces the LAN addresses kept from before, as
+    /// those go stale when the Mac changes networks; addresses typed in or
+    /// from Tailscale are kept.
+    mutating func reached(at address: ServerAddress, reported hosts: [String]?) {
+        var next = [address]
+        // An empty list means the Mac didn't say, such as for a device it
+        // has signed out.
+        if let hosts, !hosts.isEmpty {
+            next += hosts.map { ServerAddress(host: $0, port: address.port) }
+            next += addresses.filter { !$0.isLAN }
+        } else {
+            next += addresses
+        }
+        addresses = Self.unique(next)
+    }
+
+    private static func unique(_ list: [ServerAddress]) -> [ServerAddress] {
+        var seen = Set<ServerAddress>()
+        return Array(list.filter { seen.insert($0).inserted }.prefix(maxAddresses))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, fingerprint, addresses
+        /// Where the one address lived before there could be several.
+        case address
+    }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        fingerprint = try c.decode(String.self, forKey: .fingerprint)
+        let list = try c.decodeIfPresent([ServerAddress].self, forKey: .addresses) ?? []
+        addresses = list.isEmpty ? [try c.decode(ServerAddress.self, forKey: .address)] : list
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(fingerprint, forKey: .fingerprint)
+        try c.encode(addresses, forKey: .addresses)
+    }
 }
 
 /// The Macs this iPhone is paired with, in the order they were paired, and
@@ -76,6 +137,64 @@ nonisolated enum Keychain {
             kSecAttrAccount as String: serverID,
         ]
         SecItemDelete(q as CFDictionary)
+    }
+}
+
+/// Finding which of a Mac's addresses answers.
+nonisolated enum Reach {
+    struct Answer: Sendable {
+        let address: ServerAddress
+        let info: ServerInfo
+        /// The certificate the Mac presented.
+        let fingerprint: String?
+    }
+
+    struct Failure: Error, Sendable {
+        let address: ServerAddress
+        let error: Error
+    }
+
+    /// Asks every address at once and returns the first to answer with the
+    /// expected certificate, so an address on another network doesn't hold
+    /// up one that works. Without a fingerprint, any certificate is taken
+    /// and returned for the person to check. With no answer, failures holds
+    /// each address's error.
+    static func first(
+        of addresses: [ServerAddress], fingerprint: String?, token: String? = nil, timeout: TimeInterval
+    ) async -> (answer: Answer?, failures: [Failure]) {
+        await withTaskGroup(of: Result<Answer, Failure>.self) { group in
+            for a in addresses {
+                group.addTask {
+                    let c = APIClient(address: a, fingerprint: fingerprint, token: token)
+                    do {
+                        let info = try await c.serverInfo(timeout: timeout)
+                        return .success(Answer(address: a, info: info, fingerprint: c.seenFingerprint))
+                    } catch {
+                        return .failure(Failure(address: a, error: error))
+                    }
+                }
+            }
+            var failures: [Failure] = []
+            for await result in group {
+                switch result {
+                case .success(let answer):
+                    group.cancelAll()
+                    return (answer, failures)
+                case .failure(let f):
+                    failures.append(f)
+                }
+            }
+            return (nil, failures)
+        }
+    }
+
+    /// Why each address couldn't be reached, one per line.
+    static func describe(_ failures: [Failure]) -> String {
+        failures.map { f in
+            let ns = f.error as NSError
+            return "\(f.address.display): \(f.error.localizedDescription) (\(ns.domain) \(ns.code))"
+        }
+        .joined(separator: "\n")
     }
 }
 
