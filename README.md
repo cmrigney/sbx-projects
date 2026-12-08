@@ -200,6 +200,20 @@ To try it, build the app from [`ios/`](ios/README.md) in Xcode, then run the API
 
 Your phone and Mac need to be on the same network. Drop `--demo` to use your real projects.
 
+### Away from home, over Tailscale
+
+With [Tailscale](https://tailscale.com) on both the Mac and the phone, the app can reach your Mac from anywhere. The QR code normally carries only the Mac's LAN addresses, so pair through the Mac's Tailscale address instead: listening on one address puts just that address in the code.
+
+```sh
+./sbx-projects api --pair --listen "$(tailscale ip -4):7443"
+```
+
+The Mac app from Tailscale doesn't put `tailscale` on your `PATH`, so use `/Applications/Tailscale.app/Contents/MacOS/Tailscale ip -4` instead, or copy the `100.x.y.z` address from Tailscale's menu. Check that the address `api` prints is that one, then scan the code with Tailscale connected on the phone.
+
+Once paired, stop the server and start it again without `--listen`, so it serves the LAN too. The phone keeps the Tailscale address, which works at home and away while Tailscale is on. If the phone can't reach it twice while it can see the Mac on the LAN, it switches to the LAN address, such as when Tailscale is off at home. Pair the same way again to go back.
+
+If pairing says it couldn't reach the Mac, open `https://100.x.y.z:7443` in Safari on the phone. A certificate warning means the network is fine; a page that never loads means the phone and Mac aren't connected through Tailscale.
+
 ### In a browser
 
 The same server also serves a web app that does everything the iPhone app does, for Android phones, iPads and other computers. Open the `https://…/#/pair?code=…` link `--pair` prints, or open the Mac's address and type the code. Your browser warns about the self-signed certificate the first time; accept it to continue. Each browser pairs as its own device, such as "Safari on iPhone", and `api devices rm` signs it out.
