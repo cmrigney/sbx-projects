@@ -208,14 +208,24 @@ final class AppModel {
         pairing = true
         defer { pairing = false }
         pairingError = nil
+        var failures: [String] = []
         for host in p.hosts {
             let address = ServerAddress(host: host, port: p.port)
             let c = APIClient(address: address, fingerprint: p.fingerprint, token: nil)
-            guard (try? await c.serverInfo(timeout: 4)) != nil else { continue }
+            do {
+                _ = try await c.serverInfo(timeout: 4)
+            } catch {
+                let ns = error as NSError
+                failures.append("\(address.display): \(error.localizedDescription) (\(ns.domain) \(ns.code))")
+                continue
+            }
             await pair(client: c, fingerprint: p.fingerprint, code: p.code)
             return
         }
         pairingError = "Couldn't reach \(p.name). Check that your iPhone is on the same Wi-Fi network as the Mac, and that Local Network access is on for sbx-projects in Settings."
+        if !failures.isEmpty {
+            pairingError! += "\n\n" + failures.joined(separator: "\n")
+        }
     }
 
     /// Pairs with a Mac found on the network, using the code shown in its
