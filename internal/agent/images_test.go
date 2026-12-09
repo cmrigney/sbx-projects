@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReplyImages(t *testing.T) {
@@ -33,6 +35,15 @@ func TestReplyImages(t *testing.T) {
 		{"paths listed in backticks", "`/tmp/a.png /tmp/b.png`", []string{"/tmp/a.png", "/tmp/b.png"}},
 		{"in the order written", "First `/tmp/z z.png`, then /tmp/a.png and ![b](</tmp/b b.png>)", []string{"/tmp/z z.png", "/tmp/a.png", "/tmp/b b.png"}},
 		{"an image link inside backticks", "`![a](/tmp/a.png)`", []string{"/tmp/a.png"}},
+		{"parentheses in a destination", "![Login](/tmp/login(1).png)", []string{"/tmp/login(1).png"}},
+		{"a reference image with spaces", "![Login][shot]\n\n[shot]: </tmp/Login Screenshot.png>", []string{"/tmp/Login Screenshot.png"}},
+		{"reference images", "![a][s] and ![t]\n\n[s]: /tmp/s.png \"Title\"\n[t]: shots/t.png", []string{"/tmp/s.png", "shots/t.png"}},
+		{"escapes and entities in a destination", `![a](/tmp/a\_b.png) ![c](/tmp/c&amp;d.png)`, []string{"/tmp/a_b.png", "/tmp/c&d.png"}},
+		{"underscores in plain text", "Saved /tmp/my_shot_1.png and shots/a_b_c.png.", []string{"/tmp/my_shot_1.png", "shots/a_b_c.png"}},
+		{"in emphasis, links and tables", "**/tmp/a.png** [see](/tmp/l.png)\n\n| shot |\n| --- |\n| /tmp/t.png |", []string{"/tmp/a.png", "/tmp/l.png", "/tmp/t.png"}},
+		{"in code blocks and HTML", "```\nopen /tmp/f.png\n```\n\n    /tmp/i.png\n\n<img src=\"/tmp/h.png\"> <b>/tmp/r.png</b>", []string{"/tmp/f.png", "/tmp/i.png", "/tmp/h.png", "/tmp/r.png"}},
+		{"the web app's test reply", "![accent](/tmp/café.png)\n\n    ![code](/tmp/indented.png)\n\n![angle](</tmp/a b.png>)\n\n![raw](/tmp/Login Screenshot.png)\n\n![ref][r]\n\n![parens](/tmp/login(1).png)\n\n![spaced ref][s]\n\n![escaped](/tmp/a\\_b.png) ![entity](/tmp/c&amp;d.png)\n\n[r]: /tmp/ref.png\n[s]: </tmp/Ref Shot.png>", []string{"/tmp/café.png", "/tmp/indented.png", "/tmp/a b.png", "/tmp/Login Screenshot.png", "/tmp/ref.png", "/tmp/login(1).png", "/tmp/Ref Shot.png", "/tmp/a_b.png", "/tmp/c&d.png"}},
+		{"autolinks left out", "<https://example.com/a.png> www.example.com/b.png", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -59,12 +70,12 @@ func TestImageType(t *testing.T) {
 	}
 }
 
-// gnuTools skips a test on systems without the GNU stat and base64 that
-// sandboxes have, such as macOS.
+// gnuTools skips a test on systems without the GNU tools that sandboxes
+// have, such as macOS.
 func gnuTools(t *testing.T) {
 	t.Helper()
-	if exec.Command("bash", "-c", "stat -c %s / && echo | base64 -w0").Run() != nil {
-		t.Skip("needs GNU stat and base64")
+	if exec.Command("bash", "-c", "stat -c %s / && echo | base64 -w0 && echo | sha256sum && echo | head -c 1 -- -").Run() != nil {
+		t.Skip("needs GNU stat, base64, sha256sum and head")
 	}
 }
 
@@ -105,6 +116,50 @@ func TestImageScript(t *testing.T) {
 		}
 	}
 
+	// A screenshot taken again at the same size, within the same second,
+	// is still a change.
+	shot := filepath.Join(dir, "shots", "same.png")
+	stamp := time.Unix(1700000000, 0)
+	write := func(b string) {
+		t.Helper()
+		if err := os.WriteFile(shot, []byte(b), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(shot, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("AAAA")
+	first, err := runImageScript(t, dir, shot, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("BBBB")
+	second, err := runImageScript(t, dir, shot, first.Tag)
+	if err != nil || second.Same || string(second.Data) != "BBBB" {
+		t.Fatalf("rewritten at the same size and time: %+v %v", second, err)
+	}
+
+	// A file over the limit is refused, and none of it is sent.
+	big := filepath.Join(dir, "shots", "big.png")
+	if err := os.WriteFile(big, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, 3*MaxImage); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", ImageScript(big, ""))
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "large\n" {
+		t.Fatalf("a large file: %q", out)
+	}
+	if _, err := ParseImage(string(out)); !errors.Is(err, ErrLargeImage) {
+		t.Fatalf("a large file: %v", err)
+	}
+
 	if _, err := runImageScript(t, dir, "shots/gone.png", ""); !errors.Is(err, ErrNoImage) {
 		t.Fatalf("a missing file: %v", err)
 	}
@@ -118,13 +173,25 @@ func TestImageScript(t *testing.T) {
 }
 
 func TestParseImage(t *testing.T) {
-	if _, err := ParseImage("12-34\nlarge\n"); !errors.Is(err, ErrLargeImage) {
+	tag := strings.Repeat("ab", 32)
+	if _, err := ParseImage("large\n"); !errors.Is(err, ErrLargeImage) {
 		t.Fatalf("large: %v", err)
+	}
+	// Even if the script were to send more than the limit, it's refused.
+	over := base64.StdEncoding.EncodeToString(make([]byte, MaxImage+1))
+	if _, err := ParseImage(tag + "\ndata\n" + over); !errors.Is(err, ErrLargeImage) {
+		t.Fatalf("over the limit: %v", err)
+	}
+	if img, err := ParseImage(tag + "\nsame\n"); err != nil || !img.Same || img.Tag != tag {
+		t.Fatalf("same: %+v %v", img, err)
+	}
+	if _, err := ParseImage("12-34\nsame\n"); err == nil {
+		t.Fatal("an old-style tag should fail")
 	}
 	if _, err := ParseImage("bash: oops\n"); err == nil {
 		t.Fatal("garbage should fail")
 	}
-	if _, err := ParseImage("12-34\ndata\n!!!"); err == nil {
+	if _, err := ParseImage(tag + "\ndata\n!!!"); err == nil {
 		t.Fatal("bad base64 should fail")
 	}
 }

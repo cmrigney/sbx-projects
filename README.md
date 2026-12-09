@@ -143,7 +143,7 @@ Everything goes through the `sbx` CLI.
 | Start agent | tmux on a private socket (`tmux -L sbxp`) inside the sandbox runs sbx's own `start-agent` launcher, so the agent keeps working with nothing attached |
 | Attach (`enter`) | `sbx exec -it N tmux -u -L sbxp attach -t agent` (adding `-T RGB` when your terminal sets `COLORTERM=truecolor`). Press `ctrl-b d` to come back |
 | Message (`i`), Open PR (`p`) | Your text is typed into the agent's session with `tmux send-keys` |
-| Images in a reply (apps) | Image paths in the last reply are read with `sbx exec` (as base64) when an app shows them. Only paths the reply names, with an image extension, up to 20 MB each. Claude Code is told to give a screenshot's path in its reply |
+| Images in a reply (apps) | Image paths in the last reply are read with `sbx exec` (as base64) when an app shows them. Only paths the reply names, with an image extension, up to 20 MB each: no more than that is read, and the image's ETag is the SHA-256 of what was read. Claude Code is told to give a screenshot's path in its reply |
 | Files sent with a message (apps) | `sbx cp FILE N:/tmp/sbx-attachments/ID/NAME` for each file, outside the workspace so they never show up as changes, then the message with `(Attached files: PATH, ...)` added |
 | Check out locally (`c`) | On a private clone, `git fetch sandbox-N` then `git checkout -B BRANCH sandbox-N/BRANCH` in the project. sandboxd configures that remote automatically while the sandbox is running. |
 | Open in IDE (`o`) | On a private clone, `cursor --remote ssh-remote+N.sbx WORKSPACE` (or `code`, or whatever `$SBXP_IDE` names), the same as Remote-SSH: Connect to Host with sbx's `N.sbx` host |

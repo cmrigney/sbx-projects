@@ -200,10 +200,11 @@ it("finds the images a reply shows itself, as the renderer reads them", () => {
 it("draws every image the reply names once, inline or after it", async () => {
   await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
   await act(async () => emit({ type: "snapshot", projects: [], sandboxes: [sandbox(false)] }));
-  const images = ["/tmp/café.png", "/tmp/indented.png", "/tmp/a b.png", "/tmp/Login Screenshot.png", "/tmp/ref.png"];
+  // What the server lists for this reply: TestReplyImages has the same one.
+  const images = ["/tmp/café.png", "/tmp/indented.png", "/tmp/a b.png", "/tmp/Login Screenshot.png", "/tmp/ref.png", "/tmp/login(1).png", "/tmp/Ref Shot.png", "/tmp/a_b.png", "/tmp/c&d.png"];
   vi.spyOn(app.client!, "reply").mockResolvedValue({
     at: 1,
-    markdown: "![accent](/tmp/café.png)\n\n    ![code](/tmp/indented.png)\n\n![angle](</tmp/a b.png>)\n\n![raw](/tmp/Login Screenshot.png)\n\n![ref][r]\n\n[r]: /tmp/ref.png",
+    markdown: "![accent](/tmp/café.png)\n\n    ![code](/tmp/indented.png)\n\n![angle](</tmp/a b.png>)\n\n![raw](/tmp/Login Screenshot.png)\n\n![ref][r]\n\n![parens](/tmp/login(1).png)\n\n![spaced ref][s]\n\n![escaped](/tmp/a\\_b.png) ![entity](/tmp/c&amp;d.png)\n\n[r]: /tmp/ref.png\n[s]: </tmp/Ref Shot.png>",
     images,
   });
   vi.spyOn(app.client!, "seen").mockResolvedValue(sandbox(false));
@@ -216,7 +217,7 @@ it("draws every image the reply names once, inline or after it", async () => {
     expect(host.querySelectorAll(`.reply-image[title="${p}"]`).length, p).toBe(1);
   }
   const inline = [...host.querySelectorAll(".markdown .reply-image")].map((e) => e.getAttribute("title")).sort();
-  expect(inline).toEqual(["/tmp/a b.png", "/tmp/café.png", "/tmp/ref.png"]);
+  expect(inline).toEqual(["/tmp/Ref Shot.png", "/tmp/a b.png", "/tmp/a_b.png", "/tmp/c&d.png", "/tmp/café.png", "/tmp/login(1).png", "/tmp/ref.png"]);
 });
 
 it("reads a reply's images with the token and shows them inline, after it, or as gone", async () => {

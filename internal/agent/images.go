@@ -8,6 +8,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // MaxImage is the largest image read out of a sandbox, in bytes.
@@ -35,17 +41,117 @@ var imageToken = regexp.MustCompile("(?i)[^\\s`\"'()<>\\[\\]{}*|,;]+\\.(?:png|jp
 // codeSpan is text in backticks, which can be a whole path with spaces.
 var codeSpan = regexp.MustCompile("`([^`\n]+)`")
 
-// imageDest is a markdown image's or link's destination: <a b.png>, or
-// everything up to the closing parenthesis but an optional "title". A
-// path with spaces is often written without the angle brackets.
+// imageDest is what looks like a markdown image's or link's destination in
+// text that markdown didn't take as one: most often a path with spaces
+// written without angle brackets, which clients show in the gallery.
 var imageDest = regexp.MustCompile(`\]\(\s*(?:<([^<>\n]+)>|([^()\n]+?))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)`)
+
+// replyMarkdown parses a reply the way clients render it: CommonMark with
+// GitHub's extensions.
+var replyMarkdown = goldmark.New(goldmark.WithExtensions(extension.GFM, extension.Footnote))
 
 // ReplyImages lists the image files a reply names, in the order they first
 // appear. They may be absolute, relative to the workspace or start with ~/.
-// A path with spaces is found in backticks or as a markdown destination;
-// elsewhere only the part after its last space could be told from the
-// words around it. URLs are left out; clients already show those as links.
-func ReplyImages(text string) []string {
+// The reply is read as markdown, so every image a client draws is listed
+// whole, reference images and paths with spaces or parentheses included.
+// Elsewhere a path with spaces is found in backticks; in plain text only
+// the part after its last space could be told from the words around it.
+// URLs are left out; clients already show those as links.
+func ReplyImages(reply string) []string {
+	src := []byte(reply)
+	var out []string
+	seen := map[string]bool{}
+	add := func(ps ...string) {
+		for _, p := range ps {
+			if !seen[p] && len(out) < maxReplyImages {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	// Runs of plain text are scanned together, as markdown splits them at
+	// characters such as _ that are often in a path.
+	var run []byte
+	flush := func() {
+		add(textImages(string(run))...)
+		run = run[:0]
+	}
+	lines := func(n ast.Node) {
+		flush()
+		var b []byte
+		for i := 0; i < n.Lines().Len(); i++ {
+			seg := n.Lines().At(i)
+			b = append(b, seg.Value(src)...)
+		}
+		add(textImages(string(b))...)
+	}
+	_ = ast.Walk(replyMarkdown.Parser().Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		switch n := n.(type) {
+		case *ast.Text:
+			if entering {
+				run = append(run, n.Value(src)...)
+				if n.SoftLineBreak() || n.HardLineBreak() {
+					run = append(run, '\n')
+				}
+			}
+			return ast.WalkContinue, nil
+		case *ast.String:
+			if entering {
+				run = append(run, n.Value...)
+			}
+			return ast.WalkContinue, nil
+		}
+		flush()
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Image:
+			add(destImage(n.Destination)...)
+		case *ast.Link:
+			add(destImage(n.Destination)...)
+		case *ast.AutoLink:
+			return ast.WalkSkipChildren, nil
+		case *ast.CodeSpan:
+			var b []byte
+			for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+				if t, ok := c.(*ast.Text); ok {
+					b = append(b, t.Value(src)...)
+				}
+			}
+			add(textImages("`" + string(b) + "`")...)
+			return ast.WalkSkipChildren, nil
+		case *ast.CodeBlock, *ast.FencedCodeBlock, *ast.HTMLBlock:
+			lines(n)
+			return ast.WalkSkipChildren, nil
+		case *ast.RawHTML:
+			var b []byte
+			for i := 0; i < n.Segments.Len(); i++ {
+				seg := n.Segments.At(i)
+				b = append(b, seg.Value(src)...)
+			}
+			add(textImages(string(b))...)
+			return ast.WalkSkipChildren, nil
+		}
+		return ast.WalkContinue, nil
+	})
+	flush()
+	return out
+}
+
+// destImage is a markdown destination as a path to an image, if it is one,
+// with its escapes and entities resolved as a client resolves them.
+func destImage(dest []byte) []string {
+	d := util.UnescapePunctuations(util.ResolveEntityNames(util.ResolveNumericReferences(dest)))
+	if p, ok := imageFile(string(d)); ok {
+		return []string{p}
+	}
+	return nil
+}
+
+// textImages lists the image files text names, in the order they appear,
+// for text that markdown left as text or code.
+func textImages(text string) []string {
 	type found struct {
 		at int
 		p  string
@@ -91,18 +197,9 @@ func ReplyImages(text string) []string {
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].at < all[j].at })
-
-	var out []string
-	seen := map[string]bool{}
-	for _, f := range all {
-		if seen[f.p] {
-			continue
-		}
-		seen[f.p] = true
-		out = append(out, f.p)
-		if len(out) == maxReplyImages {
-			break
-		}
+	out := make([]string, len(all))
+	for i, f := range all {
+		out[i] = f.p
 	}
 	return out
 }
@@ -133,7 +230,7 @@ func ImageType(p string) string {
 
 // Image is what ImageScript read.
 type Image struct {
-	// Tag changes whenever the file does: its size and modification time.
+	// Tag is the SHA-256 of the bytes read, so it changes whenever they do.
 	Tag string
 	// Same says the file still has the tag the caller had, so Data is empty.
 	Same bool
@@ -143,7 +240,7 @@ type Image struct {
 var (
 	ErrNoImage    = errors.New("the image isn't there anymore")
 	ErrLargeImage = fmt.Errorf("the image is larger than %d MB", MaxImage>>20)
-	imageTag      = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+	imageTag      = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // ValidTag says whether tag could have come from ImageScript, so only
@@ -151,8 +248,11 @@ var (
 func ValidTag(tag string) bool { return imageTag.MatchString(tag) }
 
 // ImageScript reads an image in the sandbox. Relative paths are taken from
-// the workspace, where scripts run. With a tag the file still has, only the
-// tag is sent back. The file is sent as base64 so stdout stays text.
+// the workspace, where scripts run. The file is read once, and no more than
+// one byte past MaxImage of it, into a copy that is both tagged and sent:
+// the file can change while it is read, but the tag always matches the
+// bytes. With a tag the copy still has, only the tag is sent back. The
+// bytes are sent as base64 so stdout stays text.
 func ImageScript(p, tag string) string {
 	if !ValidTag(tag) {
 		tag = ""
@@ -161,20 +261,26 @@ func ImageScript(p, tag string) string {
 p=$(printf '%%s' '%s' | base64 -d)
 case "$p" in "~/"*) p="$HOME/${p#\~/}" ;; esac
 if [ ! -f "$p" ] || [ ! -r "$p" ]; then echo missing; exit 0; fi
-tag="$(stat -L -c %%s -- "$p")-$(stat -L -c %%Y -- "$p")"
+t=$(mktemp) || exit 1
+trap 'rm -f -- "$t"' EXIT
+head -c %d -- "$p" > "$t" || exit 1
+if [ "$(stat -c %%s -- "$t")" -gt %d ]; then echo large; exit 0; fi
+tag=$(sha256sum -- "$t" | cut -d' ' -f1)
 echo "$tag"
 if [ "$tag" = '%s' ]; then echo same; exit 0; fi
-if [ "$(stat -L -c %%s -- "$p")" -gt %d ]; then echo large; exit 0; fi
 echo data
-base64 -w0 -- "$p"
-`, base64.StdEncoding.EncodeToString([]byte(p)), tag, MaxImage)
+base64 -w0 -- "$t"
+`, base64.StdEncoding.EncodeToString([]byte(p)), MaxImage+1, MaxImage, tag)
 }
 
 // ParseImage reads ImageScript's output.
 func ParseImage(out string) (Image, error) {
 	lines := strings.SplitN(out, "\n", 3)
-	if strings.TrimSpace(lines[0]) == "missing" {
+	switch strings.TrimSpace(lines[0]) {
+	case "missing":
 		return Image{}, ErrNoImage
+	case "large":
+		return Image{}, ErrLargeImage
 	}
 	if len(lines) < 2 || !ValidTag(strings.TrimSpace(lines[0])) {
 		return Image{}, fmt.Errorf("unexpected answer reading the image: %q", imageAnswer(out))
@@ -184,8 +290,6 @@ func ParseImage(out string) (Image, error) {
 	case "same":
 		img.Same = true
 		return img, nil
-	case "large":
-		return Image{}, ErrLargeImage
 	case "data":
 		if len(lines) < 3 {
 			return Image{}, errors.New("the image came back empty")
@@ -193,6 +297,9 @@ func ParseImage(out string) (Image, error) {
 		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(lines[2]))
 		if err != nil {
 			return Image{}, fmt.Errorf("the image came back garbled: %w", err)
+		}
+		if len(b) > MaxImage {
+			return Image{}, ErrLargeImage
 		}
 		img.Data = b
 		return img, nil

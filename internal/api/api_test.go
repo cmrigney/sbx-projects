@@ -702,7 +702,7 @@ func TestReplyImages(t *testing.T) {
 	if resp := get("/tmp/shots/home.png", etag); resp.StatusCode != http.StatusNotModified {
 		t.Errorf("with its ETag: %d, want 304", resp.StatusCode)
 	}
-	if resp := get("/tmp/shots/home.png", `"1-2"`); resp.StatusCode != 200 {
+	if resp := get("/tmp/shots/home.png", `"`+strings.Repeat("0", 64)+`"`); resp.StatusCode != 200 {
 		t.Errorf("with a stale ETag: %d, want 200", resp.StatusCode)
 	}
 	if resp := get("docs/old.png", ""); resp.StatusCode != http.StatusNotFound {
@@ -733,6 +733,19 @@ func TestReplyImagesNeedARunningSandbox(t *testing.T) {
 	f.waitFor(t, func(m map[string]SandboxView) bool { return !m["claude-a"].Running && !m["claude-a"].Busy })
 	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusConflict {
 		t.Errorf("a stopped sandbox's image: %d, want 409", st)
+	}
+
+	// Resumed while the stop still holds off reads: the resume ends that.
+	mon := f.srvHandler.Monitor
+	mon.mu.Lock()
+	mon.noProbeUntil["claude-a"] = time.Now().Add(time.Minute)
+	mon.mu.Unlock()
+	if st := f.do(t, "POST", "/v1/sandboxes/claude-a/resume", "", nil); st != http.StatusAccepted {
+		t.Fatalf("resume: %d", st)
+	}
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].Running && !m["claude-a"].Busy })
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusOK {
+		t.Errorf("an image right after a resume: %d, want 200", st)
 	}
 }
 

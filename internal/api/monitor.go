@@ -344,6 +344,9 @@ func (m *Monitor) run(name string, steps []core.Step, done string) <-chan error 
 				// away, and sbx exec would start it again.
 				m.noProbeUntil[name] = time.Now().Add(2 * listEvery)
 			default:
+				// The sandbox is up again, so a stop just before this no
+				// longer holds off reading it.
+				delete(m.noProbeUntil, name)
 				if rec := m.recs[name]; rec != nil {
 					m.probe(context.Background(), name, core.ProjectByID(m.projects, rec.ProjectID).DefaultBranch)
 				}

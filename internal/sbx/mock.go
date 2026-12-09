@@ -2,6 +2,7 @@ package sbx
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -353,14 +354,14 @@ func (s *mockSandbox) probe(def string) string {
 	return b.String()
 }
 
-// image answers the image script as a sandbox would. Every image has the
-// same modification time, so its tag changes only with its size.
+// image answers the image script as a sandbox would, tagging each image
+// with the SHA-256 of its bytes.
 func (s *mockSandbox) image(p string, tag []string) string {
 	b, ok := s.images[p]
 	if !ok {
 		return "missing\n"
 	}
-	t := fmt.Sprintf("%d-1700000000", len(b))
+	t := fmt.Sprintf("%x", sha256.Sum256(b))
 	if tag != nil && tag[1] == t {
 		return t + "\nsame\n"
 	}
