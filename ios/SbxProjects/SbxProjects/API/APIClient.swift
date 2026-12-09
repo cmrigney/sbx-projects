@@ -145,6 +145,26 @@ nonisolated final class APIClient: Sendable {
         try await perform(request("GET", "/v1/sandboxes/\(escape(name))/reply"))
     }
 
+    /// An image the last reply names, read out of the sandbox. A 404 means
+    /// the file isn't there anymore.
+    func image(_ name: String, path: String) async throws -> Data {
+        // The server reads + in a query as a space, so it is escaped too.
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=#?")
+        let query = path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
+        var req = request("GET", "/v1/sandboxes/\(escape(name))/image?path=\(query)")
+        req.timeoutInterval = 40
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw mapError(error)
+        }
+        try check(response, data: data)
+        return data
+    }
+
     func markSeen(_ name: String) async throws -> Sandbox {
         try await perform(request("POST", "/v1/sandboxes/\(escape(name))/seen"))
     }

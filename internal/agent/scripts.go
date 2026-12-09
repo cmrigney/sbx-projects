@@ -183,6 +183,10 @@ set -g escape-time 10
 set -g focus-events on
 `
 
+// ImagesHint tells the agent how to show the user an image. The web and
+// iPhone apps show the images whose paths the last reply names.
+const ImagesHint = "The user often reads your replies on a phone, which shows any image file whose path appears in your final message. When you make an image the user should see, such as a screenshot, save it as PNG, JPEG, GIF or WebP and give its absolute path in your final message."
+
 // StartOptions configure a fresh agent launch.
 type StartOptions struct {
 	Agent  string
@@ -256,6 +260,7 @@ if [ -s "$D/prompt" ]; then p=$(cat "$D/prompt"); rm -f "$D/prompt"; fi
 		b.WriteString("export CLAUDE_CODE_TMUX_TRUECOLOR=1\n")
 		b.WriteString(updateScript("claude", "Claude Code"))
 		b.WriteString(`args+=(--settings "$D/claude-settings.json")` + "\n")
+		b.WriteString(`args+=(--append-system-prompt ` + shellQuote(ImagesHint) + `)` + "\n")
 		if model != "" {
 			b.WriteString(`args+=(--model ` + shellQuote(model) + `)` + "\n")
 		}

@@ -36,6 +36,7 @@ type mockSandbox struct {
 	files   []string
 	script  []map[string]any
 	copied  []string
+	images  map[string][]byte
 }
 
 type MockSeed struct {
@@ -50,6 +51,9 @@ type MockSeed struct {
 	Files                          []string
 	// Script is replayed one event per probe while the agent is up.
 	Script []map[string]any
+	// Images are files the agent made, by the path its reply names them
+	// by, for reading back with the image script.
+	Images map[string][]byte
 }
 
 func NewMock(seeds []MockSeed) *Mock {
@@ -69,7 +73,7 @@ func NewMock(seeds []MockSeed) *Mock {
 			Sandbox: Sandbox{Name: s.Name, Agent: s.Agent, Status: status, Workspaces: []string{s.Workspace},
 				CPUs: s.CPUs, MemoryMiB: s.MemoryMiB, Ports: s.Ports, CreatedAt: &created, LastUsedAt: &used, Detached: true},
 			agentUp: s.AgentUp && s.Running, clone: s.Clone, branch: s.Branch,
-			events: s.Events, commits: s.Commits, files: s.Files, script: s.Script,
+			events: s.Events, commits: s.Commits, files: s.Files, script: s.Script, images: s.Images,
 		}
 		m.sbxs[s.Name] = ms
 		m.ord = append(m.ord, s.Name)
@@ -230,6 +234,7 @@ func (m *Mock) Copied(name string) []string {
 var (
 	mockB64Re     = regexp.MustCompile(`printf '%s' '([A-Za-z0-9+/=]*)' \| base64 -d`)
 	mockDefaultRe = regexp.MustCompile(`DEF='([^']*)'`)
+	mockTagRe     = regexp.MustCompile(`if \[ "\$tag" = '([^']*)' \]`)
 )
 
 func (m *Mock) Exec(ctx context.Context, name, script string) (string, error) {
@@ -246,6 +251,8 @@ func (m *Mock) Exec(ctx context.Context, name, script string) (string, error) {
 	switch {
 	case strings.Contains(script, "git diff --no-color"):
 		return s.patch(), nil
+	case strings.Contains(script, "# @@image"):
+		return s.image(decodeB64(script), mockTagRe.FindStringSubmatch(script)), nil
 	case strings.Contains(script, "@@agent"):
 		def := "main"
 		if mm := mockDefaultRe.FindStringSubmatch(script); mm != nil {
@@ -344,6 +351,20 @@ func (s *mockSandbox) probe(def string) string {
 		b.WriteString(f + "\n")
 	}
 	return b.String()
+}
+
+// image answers the image script as a sandbox would. Every image has the
+// same modification time, so its tag changes only with its size.
+func (s *mockSandbox) image(p string, tag []string) string {
+	b, ok := s.images[p]
+	if !ok {
+		return "missing\n"
+	}
+	t := fmt.Sprintf("%d-1700000000", len(b))
+	if tag != nil && tag[1] == t {
+		return t + "\nsame\n"
+	}
+	return t + "\ndata\n" + base64.StdEncoding.EncodeToString(b)
 }
 
 // patch makes up a unified diff that matches the numstat in s.files.

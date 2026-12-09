@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Diff, Reply, Sandbox } from "../api";
 import { useApp } from "../store";
 import { Composer, Empty, Icon, Sheet, back, go, shortAgo } from "../components";
+import { Lightbox, ReplyGallery, ReplyImage, inlineImages, useReplyImages } from "./ReplyImages";
 
 /** The agent's last reply in full, as the TUI's t shows it. Opening it clears the unread mark. */
 export function ReplySheet({ sandbox: s }: { sandbox: Sandbox }) {
@@ -11,7 +12,17 @@ export function ReplySheet({ sandbox: s }: { sandbox: Sandbox }) {
   const [reply, setReply] = useState<Reply | null>(null);
   const [error, setError] = useState<string>();
   const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState<string>();
   const close = () => back({ page: "sandbox", name: s.name });
+  const paths = useMemo(() => reply?.images ?? [], [reply]);
+  const images = useReplyImages(s.name, paths);
+  // Images the reply writes as ![alt](path) show there; the rest, named in
+  // its sentences, show after it.
+  const inline = useMemo(() => {
+    const shown = inlineImages(reply?.markdown ?? "");
+    return new Set(paths.filter((p) => shown.has(p)));
+  }, [reply, paths]);
+  const opened = open ? images[open] : undefined;
 
   useEffect(() => {
     client?.reply(s.name).then(
@@ -50,12 +61,32 @@ export function ReplySheet({ sandbox: s }: { sandbox: Sandbox }) {
       }
     >
       {reply ? (
-        <div className="markdown">
-          {/* react-markdown builds elements rather than HTML, so a reply can't inject markup. */}
-          <Markdown remarkPlugins={[remarkGfm]} components={{ a: (p) => <a {...p} target="_blank" rel="noreferrer" />, table: (p) => <div className="table-wrap"><table {...p} /></div> }}>
-            {reply.markdown}
-          </Markdown>
-        </div>
+        <>
+          <div className="markdown">
+            {/* react-markdown builds elements rather than HTML, so a reply can't inject markup. */}
+            <Markdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                a: (p) => <a {...p} target="_blank" rel="noreferrer" />,
+                table: (p) => <div className="table-wrap"><table {...p} /></div>,
+                // Only images in the sandbox are shown, through the Mac. Any
+                // other image becomes a link, as the page loads none itself.
+                img: ({ src, alt }) =>
+                  typeof src === "string" && inline.has(src) ? (
+                    <ReplyImage path={src} alt={alt} loaded={images[src]} onOpen={setOpen} />
+                  ) : src ? (
+                    <a href={String(src)} target="_blank" rel="noreferrer">{alt || String(src)}</a>
+                  ) : (
+                    <>{alt}</>
+                  ),
+              }}
+            >
+              {reply.markdown}
+            </Markdown>
+          </div>
+          <ReplyGallery paths={paths.filter((p) => !inline.has(p))} loaded={images} onOpen={setOpen} />
+          {open && opened?.state === "ok" && <Lightbox path={open} url={opened.url} onClose={() => setOpen(undefined)} />}
+        </>
       ) : error ? (
         <Empty icon="bubble" title="No reply">{error}</Empty>
       ) : (

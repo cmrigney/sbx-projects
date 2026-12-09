@@ -205,6 +205,10 @@ func sandboxDetail(it item) SandboxDetail {
 type ReplyView struct {
 	At       int64  `json:"at"`
 	Markdown string `json:"markdown"`
+	// Images are the image files the reply names, as paths in the sandbox.
+	// Each is read with GET /v1/sandboxes/{name}/image?path=…; one that
+	// isn't there anymore answers 404.
+	Images []string `json:"images"`
 }
 
 type DiffView struct {

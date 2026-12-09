@@ -117,10 +117,11 @@ func seedDemo(st *store.Store) *sbx.Mock {
 				ev(240, "ev", "SessionStart", "reason", "resume"),
 				ev(16, "ev", "PreToolUse", "tool", "Edit", "file", extension.Path+"/ui/src/App.tsx"),
 				ev(14, "ev", "PreToolUse", "tool", "Bash", "cmd", "npm --prefix ui run build", "desc", "Build the extension UI"),
-				ev(12, "ev", "Stop", "msg", "The UI now shows a loading indicator while the Wasm backend responds."),
+				ev(12, "ev", "Stop", "msg", "The UI now shows a loading indicator while the Wasm backend responds. Here is a screenshot of it, taken with Playwright:\n\n![Loading indicator](/tmp/screenshots/loading.png)"),
 				ev(11, "ev", "Notification", "ntype", "idle_prompt", "msg", "Claude is waiting for your input"),
 			},
-			Files: []string{"24\t3\tui/src/App.tsx"},
+			Files:  []string{"24\t3\tui/src/App.tsx"},
+			Images: map[string][]byte{"/tmp/screenshots/loading.png": demoScreenshot()},
 		}},
 		{sftp, "Document S3 server configuration", sbx.MockSeed{
 			Name: "claude-node-sftp-s3", Agent: "claude", Workspace: sftp.Path, Branch: "docs/server-configuration",

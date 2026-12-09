@@ -66,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	auth("GET /v1/sandboxes/{name}", s.sandbox)
 	auth("DELETE /v1/sandboxes/{name}", s.remove)
 	auth("GET /v1/sandboxes/{name}/reply", s.reply)
+	auth("GET /v1/sandboxes/{name}/image", s.image)
 	auth("POST /v1/sandboxes/{name}/seen", s.seen)
 	auth("GET /v1/sandboxes/{name}/diff", s.diff)
 	auth("POST /v1/sandboxes/{name}/messages", s.message)
@@ -259,7 +260,10 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 			}
 			return fail(http.StatusNotFound, "No reply saved yet. It appears after the agent's next turn")
 		}
-		v = ReplyView{At: unix(it.probe.Recap.When), Markdown: it.probe.Recap.Text}
+		v = ReplyView{At: unix(it.probe.Recap.When), Markdown: it.probe.Recap.Text, Images: agent.ReplyImages(it.probe.Recap.Text)}
+		if v.Images == nil {
+			v.Images = []string{}
+		}
 		return nil
 	})
 	if err != nil {

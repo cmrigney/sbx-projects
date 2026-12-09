@@ -96,6 +96,8 @@ export interface SandboxDetail extends Sandbox {
 export interface Reply {
   at: number;
   markdown: string;
+  /** Image files the reply names, as paths in the sandbox. Read each with Client.image. */
+  images: string[];
 }
 
 export interface Diff {
@@ -251,6 +253,25 @@ export class Client {
   reply = (name: string) => this.call<Reply>("GET", `/v1/sandboxes/${enc(name)}/reply`);
   seen = (name: string) => this.call<Sandbox>("POST", `/v1/sandboxes/${enc(name)}/seen`);
   diff = (name: string) => this.call<Diff>("GET", `/v1/sandboxes/${enc(name)}/diff`);
+  /**
+   * Reads an image the last reply names. An <img> can't send the token, so
+   * the image comes back as a Blob to show through an object URL. A 404
+   * means the file isn't in the sandbox anymore.
+   */
+  async image(name: string, path: string, signal?: AbortSignal): Promise<Blob> {
+    let res: Response;
+    try {
+      res = await fetch(`/v1/sandboxes/${enc(name)}/image?path=${enc(path)}`, { headers: { Authorization: `Bearer ${this.token}` }, signal });
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      throw new APIError("Can't reach the Mac. Check that sbx-projects api is running.", 0);
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => undefined);
+      throw new APIError(data?.error ?? `The Mac answered ${res.status}`, res.status);
+    }
+    return res.blob();
+  }
   /** Files are copied into the sandbox and the message names their paths there. */
   message = (name: string, text: string, files: File[] = []) => {
     if (files.length === 0) return this.call<Sandbox>("POST", `/v1/sandboxes/${enc(name)}/messages`, { text });

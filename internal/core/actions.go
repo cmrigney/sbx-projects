@@ -241,3 +241,22 @@ func (s *Service) Diff(rec *store.Sandbox, p store.Project, live sbx.Sandbox, ru
 	}
 	return nil, ErrNeedsStart
 }
+
+// ReadImage returns a function that reads an image the agent's reply
+// names, from inside the sandbox. Images are often outside the workspace,
+// such as in /tmp, so only a running sandbox is asked; a stopped one gives
+// ErrNeedsStart. The file is never read on the Mac, which would let a
+// reply reach the Mac's own files.
+func (s *Service) ReadImage(rec *store.Sandbox, running bool, p, tag string) (func(ctx context.Context) (agent.Image, error), error) {
+	if !running {
+		return nil, ErrNeedsStart
+	}
+	be, name, script := s.Backend, rec.Name, agent.ImageScript(p, tag)
+	return func(ctx context.Context) (agent.Image, error) {
+		out, err := be.Exec(ctx, name, script)
+		if err != nil {
+			return agent.Image{}, err
+		}
+		return agent.ParseImage(out)
+	}, nil
+}
