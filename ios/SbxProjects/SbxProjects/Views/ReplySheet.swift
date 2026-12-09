@@ -295,15 +295,29 @@ nonisolated enum MarkdownBlock: Equatable {
         return blocks
     }
 
-    /// A line that is only an image: ![alt](path), or ![alt](<path>).
+    /// A line that is only an image: ![alt](path), or ![alt](<path>) for a
+    /// path with spaces, either with an optional "title". As in CommonMark,
+    /// a path with spaces outside angle brackets isn't an image, so the line
+    /// stays text and the reply sheet shows the image after the reply.
     private static func parseImage(_ t: String) -> (alt: String, path: String)? {
         guard t.hasPrefix("!["), t.hasSuffix(")"), let mid = t.range(of: "](") else { return nil }
         let alt = String(t[t.index(t.startIndex, offsetBy: 2)..<mid.lowerBound])
-        var path = t[mid.upperBound..<t.index(before: t.endIndex)].trimmingCharacters(in: .whitespaces)
-        if path.hasPrefix("<"), path.hasSuffix(">") {
-            path = String(path.dropFirst().dropLast())
+        let dest = t[mid.upperBound..<t.index(before: t.endIndex)].trimmingCharacters(in: .whitespaces)
+        let path: String
+        var title: Substring
+        if dest.hasPrefix("<"), let close = dest.firstIndex(of: ">") {
+            path = String(dest[dest.index(after: dest.startIndex)..<close])
+            title = dest[dest.index(after: close)...]
+        } else {
+            let end = dest.firstIndex(of: " ") ?? dest.endIndex
+            path = String(dest[..<end])
+            title = dest[end...]
         }
-        guard !alt.contains("]"), !path.isEmpty, !path.contains(" ") else { return nil }
+        title = title.drop { $0 == " " }
+        if !title.isEmpty {
+            guard title.count >= 2, let q = title.first, q == "\"" || q == "'", title.last == q else { return nil }
+        }
+        guard !alt.contains("]"), !path.isEmpty, !path.contains("\n") else { return nil }
         return (alt, path)
     }
 

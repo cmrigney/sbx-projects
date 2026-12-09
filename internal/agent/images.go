@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -26,38 +27,102 @@ var ImageTypes = map[string]string{
 	".webp": "image/webp",
 }
 
-// imagePath finds tokens ending in an image extension. A token stops at
-// whitespace, quotes, backticks and markdown's brackets, so it finds the
-// path in `![shot](/tmp/a.png)`, “/tmp/a.png” or `/tmp/a.png` alike.
-var imagePath = regexp.MustCompile("(?i)[^\\s`\"'()<>\\[\\]{}*|,;]+\\.(?:png|jpe?g|gif|webp)")
+// imageToken finds paths without spaces that end in an image extension.
+// A token stops at whitespace, quotes, backticks and markdown's brackets,
+// so it finds the path in “/tmp/a.png” or (/tmp/a.png) alike.
+var imageToken = regexp.MustCompile("(?i)[^\\s`\"'()<>\\[\\]{}*|,;]+\\.(?:png|jpe?g|gif|webp)")
+
+// codeSpan is text in backticks, which can be a whole path with spaces.
+var codeSpan = regexp.MustCompile("`([^`\n]+)`")
+
+// imageDest is a markdown image's or link's destination: <a b.png>, or
+// everything up to the closing parenthesis but an optional "title". A
+// path with spaces is often written without the angle brackets.
+var imageDest = regexp.MustCompile(`\]\(\s*(?:<([^<>\n]+)>|([^()\n]+?))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)`)
 
 // ReplyImages lists the image files a reply names, in the order they first
 // appear. They may be absolute, relative to the workspace or start with ~/.
-// URLs are left out; clients already show those as links.
+// A path with spaces is found in backticks or as a markdown destination;
+// elsewhere only the part after its last space could be told from the
+// words around it. URLs are left out; clients already show those as links.
 func ReplyImages(text string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, m := range imagePath.FindAllStringIndex(text, -1) {
+	type found struct {
+		at int
+		p  string
+	}
+	var all []found
+	// Paths taken whole are blanked out, so the token scan doesn't find
+	// their last part again.
+	masked := []byte(text)
+	take := func(src string, m []int, g0, g1 int) {
+		if p, ok := imageFile(strings.TrimSpace(src[g0:g1])); ok {
+			all = append(all, found{g0, p})
+			for i := m[0]; i < m[1]; i++ {
+				masked[i] = ' '
+			}
+		}
+	}
+	for _, m := range codeSpan.FindAllStringSubmatchIndex(text, -1) {
+		c := strings.TrimSpace(text[m[2]:m[3]])
+		// A command or a list of paths is left to the token scan.
+		if f := strings.Fields(c); len(f) > 1 && (!strings.Contains(f[0], "/") || allImages(f)) {
+			continue
+		}
+		take(text, m, m[2], m[3])
+	}
+	rest := string(masked)
+	for _, m := range imageDest.FindAllStringSubmatchIndex(rest, -1) {
+		if m[2] >= 0 {
+			take(rest, m, m[2], m[3])
+		} else {
+			take(rest, m, m[4], m[5])
+		}
+	}
+	rest = string(masked)
+	for _, m := range imageToken.FindAllStringIndex(rest, -1) {
 		// The extension must end the word: not "a.png2" or "a.pngs".
-		if m[1] < len(text) {
-			if c := text[m[1]]; c == '_' || c == '-' || c == '/' || ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
+		if m[1] < len(rest) {
+			if c := rest[m[1]]; c == '_' || c == '-' || c == '/' || ('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') {
 				continue
 			}
 		}
-		p := strings.TrimPrefix(text[m[0]:m[1]], "file://")
-		if strings.Contains(p, "://") || strings.HasPrefix(strings.ToLower(p), "data:") || strings.Contains(p, "\x00") {
+		if p, ok := imageFile(rest[m[0]:m[1]]); ok {
+			all = append(all, found{m[0], p})
+		}
+	}
+	sort.SliceStable(all, func(i, j int) bool { return all[i].at < all[j].at })
+
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range all {
+		if seen[f.p] {
 			continue
 		}
-		if seen[p] {
-			continue
-		}
-		seen[p] = true
-		out = append(out, p)
+		seen[f.p] = true
+		out = append(out, f.p)
 		if len(out) == maxReplyImages {
 			break
 		}
 	}
 	return out
+}
+
+// imageFile is p as a path to an image in the sandbox, if it is one.
+func imageFile(p string) (string, bool) {
+	p = strings.TrimPrefix(p, "file://")
+	if p == "" || strings.Contains(p, "://") || strings.HasPrefix(strings.ToLower(p), "data:") || strings.ContainsAny(p, "\x00\n") {
+		return "", false
+	}
+	return p, ImageType(p) != ""
+}
+
+func allImages(fields []string) bool {
+	for _, f := range fields {
+		if ImageType(f) == "" {
+			return false
+		}
+	}
+	return true
 }
 
 // ImageType is the content type an image is served as, or "" for a file

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"reflect"
 	"sort"
@@ -37,6 +38,12 @@ type Monitor struct {
 	listErr  string
 	probes   map[string]*agent.Probe
 	probing  map[string]*probeRun
+	// reading holds reads in flight that a request started, such as an
+	// image. Stopping waits them out as it does the probe.
+	reading map[string]map[*probeRun]struct{}
+	// stopping marks sandboxes being stopped or removed, which no new
+	// read may reach.
+	stopping map[string]bool
 	probeAt  map[string]time.Time
 	busy     map[string]string
 	// noProbeUntil holds off probes right after a stop or remove.
@@ -53,6 +60,7 @@ func NewMonitor(svc *core.Service) (*Monitor, error) {
 		svc:  svc,
 		recs: map[string]*store.Sandbox{}, live: map[string]sbx.Sandbox{},
 		probes: map[string]*agent.Probe{}, probing: map[string]*probeRun{}, probeAt: map[string]time.Time{},
+		reading: map[string]map[*probeRun]struct{}{}, stopping: map[string]bool{},
 		busy: map[string]string{}, noProbeUntil: map[string]time.Time{},
 		sent: map[string]SandboxView{}, subs: map[chan Event]struct{}{}, kick: make(chan struct{}, 1),
 	}
@@ -210,13 +218,53 @@ func (m *Monitor) probe(ctx context.Context, name, defBranch string) {
 	}()
 }
 
-// drainProbe cancels the sandbox's probe in flight, if there is one, and
-// waits for it to finish. Being busy keeps new probes from starting.
+// errStopping refuses a read of a sandbox that is being stopped or removed.
+func errStopping(name string) error {
+	return fail(http.StatusConflict, "%s is stopping. Resume it to read it again", name)
+}
+
+// startRead registers a read of a running sandbox that a request makes,
+// such as an image, so that stopping the sandbox waits it out: sbx exec
+// starts a stopped sandbox, so a read that reached it after the stop would
+// start it again. It is refused while the sandbox is stopping. The read
+// runs with ctx, which a stop cancels, and calls done when it ends.
+// Callers hold m.mu.
+func (m *Monitor) startRead(parent context.Context, name string) (ctx context.Context, done func(), err error) {
+	if m.stopping[name] || time.Now().Before(m.noProbeUntil[name]) {
+		return nil, nil, errStopping(name)
+	}
+	ctx, cancel := context.WithCancel(parent)
+	run := &probeRun{cancel: cancel, done: make(chan struct{})}
+	if m.reading[name] == nil {
+		m.reading[name] = map[*probeRun]struct{}{}
+	}
+	m.reading[name][run] = struct{}{}
+	return ctx, func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.reading[name], run)
+		if len(m.reading[name]) == 0 {
+			delete(m.reading, name)
+		}
+		m.mu.Unlock()
+		close(run.done)
+	}, nil
+}
+
+// drainProbe cancels the sandbox's probe and reads in flight, if there are
+// any, and waits for them to finish. Being busy keeps new probes from
+// starting, and stopping keeps new reads from starting.
 func (m *Monitor) drainProbe(name string) {
 	m.mu.Lock()
-	run := m.probing[name]
+	var runs []*probeRun
+	if run := m.probing[name]; run != nil {
+		runs = append(runs, run)
+	}
+	for run := range m.reading[name] {
+		runs = append(runs, run)
+	}
 	m.mu.Unlock()
-	if run != nil {
+	for _, run := range runs {
 		run.cancel()
 		<-run.done
 	}
@@ -238,6 +286,9 @@ func stops(steps []core.Step) bool {
 // hold m.mu.
 func (m *Monitor) run(name string, steps []core.Step, done string) <-chan error {
 	m.busy[name] = steps[0].Busy
+	if stops(steps) {
+		m.stopping[name] = true
+	}
 	m.publish()
 	finished := make(chan error, 1)
 	go func() {
@@ -282,6 +333,7 @@ func (m *Monitor) run(name string, steps []core.Step, done string) <-chan error 
 			}
 		}
 		delete(m.busy, name)
+		delete(m.stopping, name)
 		if failed != nil {
 			m.broadcast(Event{Type: "action", Name: name, Message: fmt.Sprintf("%s %s failed: %s", verb, name, failed)})
 		} else {

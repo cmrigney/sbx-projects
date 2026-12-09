@@ -735,3 +735,70 @@ func TestReplyImagesNeedARunningSandbox(t *testing.T) {
 		t.Errorf("a stopped sandbox's image: %d, want 409", st)
 	}
 }
+
+// slowImages holds image reads until their context ends, and notes any
+// that could reach the sandbox once it is stopping.
+type slowImages struct {
+	*sbx.Mock
+	started  chan struct{}
+	inFlight atomic.Int32
+	stopped  atomic.Bool
+	raced    atomic.Bool
+}
+
+func (b *slowImages) Exec(ctx context.Context, name, script string) (string, error) {
+	if !strings.Contains(script, "# @@image") {
+		return b.Mock.Exec(ctx, name, script)
+	}
+	if b.stopped.Load() {
+		b.raced.Store(true)
+	}
+	b.inFlight.Add(1)
+	defer b.inFlight.Add(-1)
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func (b *slowImages) Stop(ctx context.Context, name string) error {
+	b.stopped.Store(true)
+	if b.inFlight.Load() > 0 {
+		b.raced.Store(true)
+	}
+	return b.Mock.Stop(ctx, name)
+}
+
+func TestStopWaitsOutAndRefusesImageReads(t *testing.T) {
+	be := &slowImages{started: make(chan struct{}, 1)}
+	f := newFixtureWith(t, []sbx.MockSeed{{
+		Name: "claude-a", Agent: "claude", Workspace: "/src/repo", Running: true,
+		Events: []map[string]any{{"ts": time.Now().Unix(), "ev": "Stop", "msg": "See /tmp/a.png"}},
+		Images: map[string][]byte{"/tmp/a.png": []byte("png")},
+	}}, func(m *sbx.Mock) sbx.Backend { be.Mock = m; return be })
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].HasReply })
+
+	first := make(chan int, 1)
+	go func() { first <- f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil) }()
+	select {
+	case <-be.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the image read never started")
+	}
+	if st := f.do(t, "POST", "/v1/sandboxes/claude-a/stop", "", nil); st != http.StatusAccepted {
+		t.Fatalf("stop: %d", st)
+	}
+	// While it stops, a new read is refused rather than sent to sbx exec.
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusConflict {
+		t.Errorf("an image read while stopping: %d, want 409", st)
+	}
+	if st := <-first; st != http.StatusConflict {
+		t.Errorf("the read the stop cancelled: %d, want 409", st)
+	}
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].State == "stopped" && !m["claude-a"].Busy })
+	if be.raced.Load() {
+		t.Fatal("an image read could reach the sandbox while it was stopping")
+	}
+}

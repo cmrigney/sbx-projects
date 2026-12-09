@@ -10,7 +10,7 @@ import { Client, type Sandbox, type ServerEvent } from "./api";
 import { NewProject } from "./views/NewProject";
 import { NewSandbox } from "./views/NewSandbox";
 import { ReplySheet } from "./views/Sheets";
-import { inlineImages } from "./views/ReplyImages";
+import { inlineImages, inlinePath } from "./views/ReplyImages";
 import { APIError } from "./api";
 
 vi.mock("./api", async (original) => ({
@@ -181,9 +181,42 @@ it("offers the picked model's reasoning levels and keeps a pick it lacks for lat
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "codex", model: "sol", effort: "ultra" }));
 });
 
-it("finds the images a reply shows itself, but not in code", () => {
-  const md = "![a](/tmp/a.png) and /tmp/b.png\n\n```\n![c](/tmp/c.png)\n```\n\n`![d](/tmp/d.png)` ![e]( </tmp/e.png> )";
-  expect([...inlineImages(md)]).toEqual(["/tmp/a.png", "/tmp/e.png"]);
+it("finds the images a reply shows itself, as the renderer reads them", () => {
+  const md = [
+    "![a](/tmp/a.png) and /tmp/b.png",
+    "```\n![c](/tmp/c.png)\n```",
+    "    ![indented](/tmp/indented.png)",
+    "`![d](/tmp/d.png)` ![e]( </tmp/e f.png> ) ![g](/tmp/café.png)",
+    "![raw spaces](/tmp/Login Screenshot.png)",
+    "![by reference][shot]\n\n[shot]: /tmp/ref.png",
+  ].join("\n\n");
+  expect([...inlineImages(md)].sort()).toEqual(["/tmp/a.png", "/tmp/café.png", "/tmp/e f.png", "/tmp/ref.png"]);
+  const paths = new Set(["/tmp/café.png", "/tmp/e f.png"]);
+  expect(inlinePath("/tmp/caf%C3%A9.png", paths)).toBe("/tmp/café.png");
+  expect(inlinePath("/tmp/e%20f.png", paths)).toBe("/tmp/e f.png");
+  expect(inlinePath("/tmp/100%.png", paths)).toBeUndefined();
+});
+
+it("draws every image the reply names once, inline or after it", async () => {
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await act(async () => emit({ type: "snapshot", projects: [], sandboxes: [sandbox(false)] }));
+  const images = ["/tmp/café.png", "/tmp/indented.png", "/tmp/a b.png", "/tmp/Login Screenshot.png", "/tmp/ref.png"];
+  vi.spyOn(app.client!, "reply").mockResolvedValue({
+    at: 1,
+    markdown: "![accent](/tmp/café.png)\n\n    ![code](/tmp/indented.png)\n\n![angle](</tmp/a b.png>)\n\n![raw](/tmp/Login Screenshot.png)\n\n![ref][r]\n\n[r]: /tmp/ref.png",
+    images,
+  });
+  vi.spyOn(app.client!, "seen").mockResolvedValue(sandbox(false));
+  vi.spyOn(app.client!, "image").mockImplementation(async (_name, path) => new Blob([path], { type: "image/png" }));
+  let n = 0;
+  Object.assign(URL, { createObjectURL: () => `blob:test/${n++}`, revokeObjectURL: vi.fn() });
+  await act(async () => root.render(<AppProvider><Probe /><ReplySheet sandbox={sandbox(false)} /></AppProvider>));
+
+  for (const p of images) {
+    expect(host.querySelectorAll(`.reply-image[title="${p}"]`).length, p).toBe(1);
+  }
+  const inline = [...host.querySelectorAll(".markdown .reply-image")].map((e) => e.getAttribute("title")).sort();
+  expect(inline).toEqual(["/tmp/a b.png", "/tmp/café.png", "/tmp/ref.png"]);
 });
 
 it("reads a reply's images with the token and shows them inline, after it, or as gone", async () => {

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
 import { APIError } from "../api";
 import { useApp } from "../store";
 import { Icon } from "../components";
@@ -48,13 +51,48 @@ export function useReplyImages(sandbox: string, paths: string[]): Record<string,
   return loaded;
 }
 
+// The same parser the reply is rendered with, so the images it finds are
+// the ones the renderer draws.
+const parser = unified().use(remarkParse).use(remarkGfm);
+
+type MdNode = { type: string; url?: string; identifier?: string; children?: MdNode[] };
+
 /**
- * The images a reply shows where it writes them, as ![alt](path). Code is
- * left out first, as an image written there is shown as text.
+ * The image paths a reply shows where it writes them, as ![alt](path) or
+ * ![alt][ref]. Image syntax in code, or that the parser doesn't take as an
+ * image, isn't one, so those paths are left to the gallery.
  */
 export function inlineImages(markdown: string): Set<string> {
-  const prose = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "").replace(/`[^`\n]*`/g, "");
-  return new Set([...prose.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)/g)].map((m) => m[1]));
+  const urls = new Set<string>();
+  const defs = new Map<string, string>();
+  const refs: string[] = [];
+  const walk = (n: MdNode) => {
+    if (n.type === "image" && n.url) urls.add(n.url);
+    else if (n.type === "imageReference" && n.identifier) refs.push(n.identifier);
+    else if (n.type === "definition" && n.identifier && n.url) defs.set(n.identifier, n.url);
+    n.children?.forEach(walk);
+  };
+  walk(parser.parse(markdown) as MdNode);
+  for (const r of refs) {
+    const url = defs.get(r);
+    if (url) urls.add(url);
+  }
+  return urls;
+}
+
+/**
+ * The path an <img> the renderer drew stands for, if it is one of paths.
+ * The renderer percent-encodes the path into src, as /tmp/caf%C3%A9.png.
+ */
+export function inlinePath(src: string, paths: Set<string>): string | undefined {
+  if (paths.has(src)) return src;
+  try {
+    const decoded = decodeURIComponent(src);
+    if (paths.has(decoded)) return decoded;
+  } catch {
+    // Not percent-encoding after all.
+  }
+  return undefined;
 }
 
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);

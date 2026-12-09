@@ -273,7 +273,7 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `GET /v1/projects`, `GET /v1/sandboxes` | Projects, and every sandbox with its status |
 | `GET /v1/sandboxes/{name}` | One sandbox with its activity, changed files and commits |
 | `GET …/reply`, `POST …/seen` | The last reply as markdown with the image paths it names, and clearing its unread mark |
-| `GET …/image?path=` | An image the last reply names, from its `images` list, read out of the sandbox. Answers 404 for any other path and 409 while the sandbox is stopped; send its `ETag` back to get a 304 when it hasn't changed |
+| `GET …/image?path=` | An image the last reply names, from its `images` list, read out of the sandbox. Answers 404 for any other path and 409 while the sandbox is stopped or stopping; send its `ETag` back to get a 304 when it hasn't changed |
 | `GET …/diff` | The full diff, split by file |
 | `POST …/messages` `{"text"}` | Type a message into the agent's session. As `multipart/form-data`, a `text` field and `file` parts (up to 20 files, 100 MB in all) are copied into the sandbox first, and the message gets their paths there |
 | `POST …/pr`, `…/stop`, `…/resume`, `…/checkout`; `DELETE /v1/sandboxes/{name}` | The TUI's actions. They answer at once with the sandbox busy; the outcome arrives as an `action` event |

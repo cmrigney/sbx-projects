@@ -21,7 +21,18 @@ import (
 func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	tag := requestTag(r.Header.Get("If-None-Match"))
+	ctype := agent.ImageType(p)
+	if ctype == "" {
+		writeErr(w, fail(http.StatusNotFound, "That isn't an image"))
+		return
+	}
+	timeout, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+
 	var read func(ctx context.Context) (agent.Image, error)
+	var ctx context.Context
+	var done func()
+	var name string
 	err := s.withSandbox(r, func(it item) error {
 		if it.probe == nil || it.probe.Recap == nil || !slices.Contains(agent.ReplyImages(it.probe.Recap.Text), p) {
 			return fail(http.StatusNotFound, "The last reply doesn't show that image")
@@ -31,22 +42,28 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, core.ErrNeedsStart) {
 			return fail(http.StatusConflict, "Resume the sandbox to see its images")
 		}
+		if err != nil {
+			return err
+		}
+		// Registered under the same lock as the running check, so a stop
+		// either refuses this read or waits for it.
+		name = it.rec.Name
+		ctx, done, err = s.Monitor.startRead(timeout, name)
 		return err
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	ctype := agent.ImageType(p)
-	if ctype == "" {
-		writeErr(w, fail(http.StatusNotFound, "That isn't an image"))
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	img, err := read(ctx)
+	// Checked before done, which cancels ctx itself.
+	stopped := ctx.Err() != nil && timeout.Err() == nil
+	done()
 	switch {
+	case err != nil && stopped:
+		// A stop cancelled the read.
+		writeErr(w, errStopping(name))
+		return
 	case errors.Is(err, agent.ErrNoImage):
 		writeErr(w, fail(http.StatusNotFound, "The image isn't in the sandbox anymore"))
 		return

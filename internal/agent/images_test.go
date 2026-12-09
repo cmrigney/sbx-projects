@@ -24,6 +24,15 @@ func TestReplyImages(t *testing.T) {
 		{"web URLs left out", "https://example.com/a.png and http://localhost:3000/shot.jpg", nil},
 		{"not an image", "/tmp/a.svg /tmp/a.png2 /tmp/a.pngs /tmp/a.png_x main.go", nil},
 		{"duplicates once", "/tmp/a.png then ![again](/tmp/a.png)", []string{"/tmp/a.png"}},
+		{"spaces in backticks", "Saved `/tmp/Login Screenshot.png`.", []string{"/tmp/Login Screenshot.png"}},
+		{"spaces in angle brackets", "![login](</tmp/Login Screenshot.png>)", []string{"/tmp/Login Screenshot.png"}},
+		{"spaces in a bare destination", "![login](/tmp/Login Screenshot.png)", []string{"/tmp/Login Screenshot.png"}},
+		{"relative with spaces in backticks", "`shots/Home Page.webp`", []string{"shots/Home Page.webp"}},
+		{"a destination's title", `![a](/tmp/a.png "The home page")`, []string{"/tmp/a.png"}},
+		{"a command in backticks", "`cp a.png b.png`", []string{"a.png", "b.png"}},
+		{"paths listed in backticks", "`/tmp/a.png /tmp/b.png`", []string{"/tmp/a.png", "/tmp/b.png"}},
+		{"in the order written", "First `/tmp/z z.png`, then /tmp/a.png and ![b](</tmp/b b.png>)", []string{"/tmp/z z.png", "/tmp/a.png", "/tmp/b b.png"}},
+		{"an image link inside backticks", "`![a](/tmp/a.png)`", []string{"/tmp/a.png"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

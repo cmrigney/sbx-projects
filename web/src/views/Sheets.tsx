@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import type { Diff, Reply, Sandbox } from "../api";
 import { useApp } from "../store";
 import { Composer, Empty, Icon, Sheet, back, go, shortAgo } from "../components";
-import { Lightbox, ReplyGallery, ReplyImage, inlineImages, useReplyImages } from "./ReplyImages";
+import { Lightbox, ReplyGallery, ReplyImage, inlineImages, inlinePath, useReplyImages } from "./ReplyImages";
 
 /** The agent's last reply in full, as the TUI's t shows it. Opening it clears the unread mark. */
 export function ReplySheet({ sandbox: s }: { sandbox: Sandbox }) {
@@ -71,14 +71,12 @@ export function ReplySheet({ sandbox: s }: { sandbox: Sandbox }) {
                 table: (p) => <div className="table-wrap"><table {...p} /></div>,
                 // Only images in the sandbox are shown, through the Mac. Any
                 // other image becomes a link, as the page loads none itself.
-                img: ({ src, alt }) =>
-                  typeof src === "string" && inline.has(src) ? (
-                    <ReplyImage path={src} alt={alt} loaded={images[src]} onOpen={setOpen} />
-                  ) : src ? (
-                    <a href={String(src)} target="_blank" rel="noreferrer">{alt || String(src)}</a>
-                  ) : (
-                    <>{alt}</>
-                  ),
+                img: ({ src, alt }) => {
+                  const path = typeof src === "string" ? inlinePath(src, inline) : undefined;
+                  if (path) return <ReplyImage path={path} alt={alt} loaded={images[path]} onOpen={setOpen} />;
+                  if (src) return <a href={String(src)} target="_blank" rel="noreferrer">{alt || String(src)}</a>;
+                  return <>{alt}</>;
+                },
               }}
             >
               {reply.markdown}
