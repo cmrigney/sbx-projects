@@ -2449,8 +2449,16 @@ section:first-child > .diff-file {
   text-decoration: none;
 }
 
+/* The lightbox is dark in either theme, so its buttons don't take the
+   theme's colors. */
 .lightbox header .icon-btn {
   border-color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6eef2;
+}
+
+.lightbox header .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .lightbox img {
