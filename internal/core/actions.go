@@ -21,7 +21,10 @@ func PRPrompt(base string) string { return fmt.Sprintf(prPrompt, base) }
 
 // ReviewPrompt is the first instruction for a sandbox made to review a PR
 // when no task is given.
-const ReviewPrompt = "Review the pull request checked out on this branch. Summarize what it changes, run the relevant tests, and list any problems you find. Do not comment on the PR until I explicitly approve it."
+const ReviewPrompt = "Review the pull request checked out on this branch. Summarize what it changes, run the relevant tests, and list any problems you find. " +
+	"Also read the feedback already left on the PR (review comments, threads and earlier reviews) and check whether it was addressed. " +
+	"When related problems keep coming back because they share a root cause, say so and suggest a refactor that fixes that cause instead of patching each symptom. " +
+	"Do not comment on the PR until I explicitly approve it."
 
 func (s *Service) startSandbox(name string) Step {
 	be := s.Backend
