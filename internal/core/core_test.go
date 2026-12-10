@@ -87,6 +87,10 @@ func TestModels(t *testing.T) {
 			t.Fatalf("family %q has no latest model", m.ID)
 		}
 	}
+	rec.Agent, rec.ClaudeModel = "claude", "fable"
+	if ModelLabel("claude", "fable") != "Fable" || SandboxModel(rec) != "fable" {
+		t.Fatal("claude should offer Fable and start with the fable alias")
+	}
 	rec.Agent = "shell"
 	if SandboxModel(rec) != "" {
 		t.Fatal("agents without models take no --model")
