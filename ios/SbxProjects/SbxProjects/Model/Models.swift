@@ -179,6 +179,9 @@ nonisolated struct SandboxDetail: Decodable, Sendable, Hashable {
 nonisolated struct Reply: Codable, Sendable {
     let at: Date
     let markdown: String
+    /// Image files the reply names, as paths in the sandbox. Older Macs
+    /// don't send them.
+    let images: [String]?
 }
 
 nonisolated struct Diff: Codable, Sendable {

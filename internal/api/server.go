@@ -66,6 +66,7 @@ func (s *Server) Handler() http.Handler {
 	auth("GET /v1/sandboxes/{name}", s.sandbox)
 	auth("DELETE /v1/sandboxes/{name}", s.remove)
 	auth("GET /v1/sandboxes/{name}/reply", s.reply)
+	auth("GET /v1/sandboxes/{name}/image", s.image)
 	auth("POST /v1/sandboxes/{name}/seen", s.seen)
 	auth("GET /v1/sandboxes/{name}/diff", s.diff)
 	auth("POST /v1/sandboxes/{name}/messages", s.message)
@@ -259,7 +260,10 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 			}
 			return fail(http.StatusNotFound, "No reply saved yet. It appears after the agent's next turn")
 		}
-		v = ReplyView{At: unix(it.probe.Recap.When), Markdown: it.probe.Recap.Text}
+		v = ReplyView{At: unix(it.probe.Recap.When), Markdown: it.probe.Recap.Text, Images: agent.ReplyImages(it.probe.Recap.Text)}
+		if v.Images == nil {
+			v.Images = []string{}
+		}
 		return nil
 	})
 	if err != nil {
@@ -287,7 +291,10 @@ func (s *Server) seen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
+	timeout, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
 	var run func(ctx context.Context) (string, error)
+	ctx, done := context.Context(timeout), func() {}
 	err := s.withSandbox(r, func(it item) error {
 		if it.probe == nil || len(it.probe.Files) == 0 {
 			return nil
@@ -297,6 +304,12 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, core.ErrNeedsStart) {
 			return fail(http.StatusConflict, "Resume the sandbox to see its diff")
 		}
+		if err != nil || !it.running() {
+			return err
+		}
+		// Asking a running sandbox is a read that a stop must wait out,
+		// or sbx exec could start the sandbox again.
+		ctx, done, err = s.Monitor.startRead(timeout, it.rec.Name)
 		return err
 	})
 	if err != nil {
@@ -307,9 +320,8 @@ func (s *Server) diff(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, diffView(nil))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	raw, err := run(ctx)
+	done()
 	if err != nil {
 		writeErr(w, fail(http.StatusBadGateway, "Could not read the diff: %s", err))
 		return

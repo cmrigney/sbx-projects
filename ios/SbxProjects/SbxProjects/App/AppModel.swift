@@ -332,6 +332,10 @@ final class AppModel {
         try await api().diff(name)
     }
 
+    func image(_ name: String, path: String) async throws -> Data {
+        try await api().image(name, path: path)
+    }
+
     func options(project: Int64) async throws -> Options {
         try await api().options(project: project)
     }

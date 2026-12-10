@@ -9,6 +9,9 @@ import { AppProvider, useApp } from "./store";
 import { Client, type Sandbox, type ServerEvent } from "./api";
 import { NewProject } from "./views/NewProject";
 import { NewSandbox } from "./views/NewSandbox";
+import { ReplySheet } from "./views/Sheets";
+import { inlineImages, inlinePath } from "./views/ReplyImages";
+import { APIError } from "./api";
 
 vi.mock("./api", async (original) => ({
   ...await original<typeof import("./api")>(),
@@ -176,4 +179,87 @@ it("offers the picked model's reasoning levels and keeps a pick it lacks for lat
   expect(host.querySelectorAll("select")[2].value).toBe("ultra");
   await act(async () => host.querySelector("form")!.requestSubmit());
   expect(made).toHaveBeenCalledWith(expect.objectContaining({ agent: "codex", model: "sol", effort: "ultra" }));
+});
+
+it("finds the images a reply shows itself, as the renderer reads them", () => {
+  const md = [
+    "![a](/tmp/a.png) and /tmp/b.png",
+    "```\n![c](/tmp/c.png)\n```",
+    "    ![indented](/tmp/indented.png)",
+    "`![d](/tmp/d.png)` ![e]( </tmp/e f.png> ) ![g](/tmp/café.png)",
+    "![raw spaces](/tmp/Login Screenshot.png)",
+    "![by reference][shot]\n\n[shot]: /tmp/ref.png",
+  ].join("\n\n");
+  expect([...inlineImages(md)].sort()).toEqual(["/tmp/a.png", "/tmp/café.png", "/tmp/e f.png", "/tmp/ref.png"]);
+  const paths = new Set(["/tmp/café.png", "/tmp/e f.png"]);
+  expect(inlinePath("/tmp/caf%C3%A9.png", paths)).toBe("/tmp/café.png");
+  expect(inlinePath("/tmp/e%20f.png", paths)).toBe("/tmp/e f.png");
+  expect(inlinePath("/tmp/100%.png", paths)).toBeUndefined();
+});
+
+it("draws every image the reply names once, inline or after it", async () => {
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await act(async () => emit({ type: "snapshot", projects: [], sandboxes: [sandbox(false)] }));
+  // What the server lists for this reply: TestReplyImages has the same one.
+  const images = ["/tmp/café.png", "/tmp/indented.png", "/tmp/a b.png", "/tmp/Login Screenshot.png", "/tmp/ref.png", "/tmp/login(1).png", "/tmp/Ref Shot.png", "/tmp/a_b.png", "/tmp/c&d.png"];
+  vi.spyOn(app.client!, "reply").mockResolvedValue({
+    at: 1,
+    markdown: "![accent](/tmp/café.png)\n\n    ![code](/tmp/indented.png)\n\n![angle](</tmp/a b.png>)\n\n![raw](/tmp/Login Screenshot.png)\n\n![ref][r]\n\n![parens](/tmp/login(1).png)\n\n![spaced ref][s]\n\n![escaped](/tmp/a\\_b.png) ![entity](/tmp/c&amp;d.png)\n\n[r]: /tmp/ref.png\n[s]: </tmp/Ref Shot.png>",
+    images,
+  });
+  vi.spyOn(app.client!, "seen").mockResolvedValue(sandbox(false));
+  vi.spyOn(app.client!, "image").mockImplementation(async (_name, path) => new Blob([path], { type: "image/png" }));
+  let n = 0;
+  Object.assign(URL, { createObjectURL: () => `blob:test/${n++}`, revokeObjectURL: vi.fn() });
+  await act(async () => root.render(<AppProvider><Probe /><ReplySheet sandbox={sandbox(false)} /></AppProvider>));
+
+  for (const p of images) {
+    expect(host.querySelectorAll(`.reply-image[title="${p}"]`).length, p).toBe(1);
+  }
+  const inline = [...host.querySelectorAll(".markdown .reply-image")].map((e) => e.getAttribute("title")).sort();
+  expect(inline).toEqual(["/tmp/Ref Shot.png", "/tmp/a b.png", "/tmp/a_b.png", "/tmp/c&d.png", "/tmp/café.png", "/tmp/login(1).png", "/tmp/ref.png"]);
+});
+
+it("reads a reply's images with the token and shows them inline, after it, or as gone", async () => {
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await act(async () => emit({ type: "snapshot", projects: [], sandboxes: [sandbox(false)] }));
+  vi.spyOn(app.client!, "reply").mockResolvedValue({
+    at: 1,
+    markdown: "Here: ![home page](/tmp/home.png)\n\nAlso saved /tmp/wide.png and /tmp/old.png.\n\n![remote](https://example.com/x.png)",
+    images: ["/tmp/home.png", "/tmp/wide.png", "/tmp/old.png"],
+  });
+  vi.spyOn(app.client!, "seen").mockResolvedValue(sandbox(false));
+  const image = vi.spyOn(app.client!, "image").mockImplementation(async (_name, path) => {
+    if (path === "/tmp/old.png") throw new APIError("gone", 404);
+    return new Blob([path], { type: "image/png" });
+  });
+  let n = 0;
+  Object.assign(URL, { createObjectURL: () => `blob:test/${n++}`, revokeObjectURL: vi.fn() });
+
+  await act(async () => root.render(<AppProvider><Probe /><ReplySheet sandbox={sandbox(false)} /></AppProvider>));
+  expect(image.mock.calls.map((c) => c[1]).sort()).toEqual(["/tmp/home.png", "/tmp/old.png", "/tmp/wide.png"]);
+
+  const inline = host.querySelector(".markdown .reply-image img") as HTMLImageElement;
+  expect(inline.alt).toBe("home page");
+  expect(inline.src).toMatch(/^blob:test\//);
+  // An image the page would have to load from elsewhere is a link instead.
+  expect(host.querySelector('.markdown a[href="https://example.com/x.png"]')?.textContent).toBe("remote");
+  const captions = [...host.querySelectorAll(".reply-gallery figcaption")].map((f) => f.textContent);
+  expect(captions).toEqual(["wide.png", "old.png"]);
+  expect(host.querySelector(".reply-gallery .missing")?.textContent).toContain("isn't in the sandbox anymore");
+
+  await act(async () => (host.querySelector(".markdown .reply-image") as HTMLButtonElement).click());
+  const box = document.querySelector(".lightbox")!;
+  expect(box.querySelector("img")!.getAttribute("src")).toBe(inline.getAttribute("src"));
+  expect(box.querySelector("a[download]")!.getAttribute("download")).toBe("home.png");
+  // Escape closes the image and never reaches the sheet, which would close too.
+  const sheetSees = vi.fn();
+  window.addEventListener("keydown", sheetSees);
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
+  window.removeEventListener("keydown", sheetSees);
+  expect(document.querySelector(".lightbox")).toBeNull();
+  expect(sheetSees).not.toHaveBeenCalled();
+
+  await act(async () => root.render(null));
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
 });

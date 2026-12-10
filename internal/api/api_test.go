@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -650,4 +651,167 @@ func TestServerListsItsAddressesToPairedDevicesAndWhilePairing(t *testing.T) {
 		t.Fatalf("a device pairing should see the addresses: %q", info.Hosts)
 	}
 	f.token = token
+}
+
+func TestReplyImages(t *testing.T) {
+	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{7}, 300)...)
+	reply := "Took a screenshot: ![home](/tmp/shots/home.png). The old one, docs/old.png, is gone. Not /etc/passwd."
+	f := newFixture(t, []sbx.MockSeed{{
+		Name: "claude-a", Agent: "claude", Workspace: "/src/repo", Running: true,
+		Events: []map[string]any{{"ts": time.Now().Unix(), "ev": "Stop", "msg": reply}},
+		Images: map[string][]byte{"/tmp/shots/home.png": png, "/tmp/shots/other.png": png},
+	}})
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].HasReply })
+
+	var rv ReplyView
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/reply", "", &rv); st != 200 {
+		t.Fatalf("reply: %d", st)
+	}
+	if !slices.Equal(rv.Images, []string{"/tmp/shots/home.png", "docs/old.png"}) {
+		t.Fatalf("images = %q", rv.Images)
+	}
+
+	get := func(p, etag string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest("GET", f.srv.URL+"/v1/sandboxes/claude-a/image?path="+url.QueryEscape(p), nil)
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		resp, err := f.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+
+	resp := get("/tmp/shots/home.png", "")
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 200 || !bytes.Equal(body, png) {
+		t.Fatalf("image: %d, %d bytes", resp.StatusCode, len(body))
+	}
+	h := resp.Header
+	if h.Get("Content-Type") != "image/png" || h.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(h.Get("Content-Security-Policy"), "sandbox") {
+		t.Errorf("headers: %v", h)
+	}
+	etag := h.Get("ETag")
+	if etag == "" {
+		t.Fatal("no ETag")
+	}
+	if resp := get("/tmp/shots/home.png", etag); resp.StatusCode != http.StatusNotModified {
+		t.Errorf("with its ETag: %d, want 304", resp.StatusCode)
+	}
+	if resp := get("/tmp/shots/home.png", `"`+strings.Repeat("0", 64)+`"`); resp.StatusCode != 200 {
+		t.Errorf("with a stale ETag: %d, want 200", resp.StatusCode)
+	}
+	if resp := get("docs/old.png", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a named image that's gone: %d, want 404", resp.StatusCode)
+	}
+	// Only what the reply names is served, even if it is in the sandbox.
+	for _, p := range []string{"/tmp/shots/other.png", "/etc/passwd", ""} {
+		if resp := get(p, ""); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%q: %d, want 404", p, resp.StatusCode)
+		}
+	}
+	f.token = ""
+	if resp := get("/tmp/shots/home.png", ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("without a token: %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestReplyImagesNeedARunningSandbox(t *testing.T) {
+	f := newFixture(t, []sbx.MockSeed{{
+		Name: "claude-a", Agent: "claude", Workspace: "/src/repo", Running: true,
+		Events: []map[string]any{{"ts": time.Now().Unix(), "ev": "Stop", "msg": "See /tmp/a.png"}},
+		Images: map[string][]byte{"/tmp/a.png": []byte("png")},
+	}})
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].HasReply })
+	if st := f.do(t, "POST", "/v1/sandboxes/claude-a/stop", "", nil); st != http.StatusAccepted {
+		t.Fatalf("stop: %d", st)
+	}
+	f.waitFor(t, func(m map[string]SandboxView) bool { return !m["claude-a"].Running && !m["claude-a"].Busy })
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusConflict {
+		t.Errorf("a stopped sandbox's image: %d, want 409", st)
+	}
+
+	// Resumed while the stop still holds off reads: the resume ends that.
+	mon := f.srvHandler.Monitor
+	mon.mu.Lock()
+	mon.noProbeUntil["claude-a"] = time.Now().Add(time.Minute)
+	mon.mu.Unlock()
+	if st := f.do(t, "POST", "/v1/sandboxes/claude-a/resume", "", nil); st != http.StatusAccepted {
+		t.Fatalf("resume: %d", st)
+	}
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].Running && !m["claude-a"].Busy })
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusOK {
+		t.Errorf("an image right after a resume: %d, want 200", st)
+	}
+}
+
+// slowImages holds image reads until their context ends, and notes any
+// that could reach the sandbox once it is stopping.
+type slowImages struct {
+	*sbx.Mock
+	started  chan struct{}
+	inFlight atomic.Int32
+	stopped  atomic.Bool
+	raced    atomic.Bool
+}
+
+func (b *slowImages) Exec(ctx context.Context, name, script string) (string, error) {
+	if !strings.Contains(script, "# @@image") {
+		return b.Mock.Exec(ctx, name, script)
+	}
+	if b.stopped.Load() {
+		b.raced.Store(true)
+	}
+	b.inFlight.Add(1)
+	defer b.inFlight.Add(-1)
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func (b *slowImages) Stop(ctx context.Context, name string) error {
+	b.stopped.Store(true)
+	if b.inFlight.Load() > 0 {
+		b.raced.Store(true)
+	}
+	return b.Mock.Stop(ctx, name)
+}
+
+func TestStopWaitsOutAndRefusesImageReads(t *testing.T) {
+	be := &slowImages{started: make(chan struct{}, 1)}
+	f := newFixtureWith(t, []sbx.MockSeed{{
+		Name: "claude-a", Agent: "claude", Workspace: "/src/repo", Running: true,
+		Events: []map[string]any{{"ts": time.Now().Unix(), "ev": "Stop", "msg": "See /tmp/a.png"}},
+		Images: map[string][]byte{"/tmp/a.png": []byte("png")},
+	}}, func(m *sbx.Mock) sbx.Backend { be.Mock = m; return be })
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].HasReply })
+
+	first := make(chan int, 1)
+	go func() { first <- f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil) }()
+	select {
+	case <-be.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the image read never started")
+	}
+	if st := f.do(t, "POST", "/v1/sandboxes/claude-a/stop", "", nil); st != http.StatusAccepted {
+		t.Fatalf("stop: %d", st)
+	}
+	// While it stops, a new read is refused rather than sent to sbx exec.
+	if st := f.do(t, "GET", "/v1/sandboxes/claude-a/image?path=/tmp/a.png", "", nil); st != http.StatusConflict {
+		t.Errorf("an image read while stopping: %d, want 409", st)
+	}
+	if st := <-first; st != http.StatusConflict {
+		t.Errorf("the read the stop cancelled: %d, want 409", st)
+	}
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].State == "stopped" && !m["claude-a"].Busy })
+	if be.raced.Load() {
+		t.Fatal("an image read could reach the sandbox while it was stopping")
+	}
 }

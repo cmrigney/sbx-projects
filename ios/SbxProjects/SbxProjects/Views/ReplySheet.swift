@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 import UIKit
 
@@ -10,16 +11,31 @@ struct ReplySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var reply: Reply?
     @State private var error: String?
+    /// The image open in Quick Look.
+    @State private var preview: URL?
     @FocusState private var composing: Bool
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 if let reply {
-                    MarkdownView(markdown: reply.markdown)
-                        .padding()
-                        .padding(.top, 4)
+                    let images = reply.images ?? []
+                    // Images written as ![alt](path) show there; the rest,
+                    // named in the reply's sentences, show after it.
+                    let inline = Set(MarkdownBlock.parse(reply.markdown).compactMap(\.imagePath)).intersection(images)
+                    VStack(alignment: .leading, spacing: 20) {
+                        MarkdownView(markdown: reply.markdown) { alt, path in
+                            if inline.contains(path) {
+                                return AnyView(ReplyImageTile(sandbox: sandbox.name, path: path, alt: alt, inline: true) { preview = $0 })
+                            }
+                            // Only images in the sandbox are shown, through the Mac.
+                            return AnyView(Text(alt.isEmpty ? path : alt).foregroundStyle(Theme.muted))
+                        }
                         .textSelection(.enabled)
+                        ReplyImageGallery(sandbox: sandbox.name, paths: images.filter { !inline.contains($0) }) { preview = $0 }
+                    }
+                    .padding()
+                    .padding(.top, 4)
                 } else if let error {
                     ContentUnavailableView("No reply", systemImage: "text.bubble", description: Text(error))
                         .padding(.top, 60)
@@ -51,10 +67,12 @@ struct ReplySheet: View {
                 Composer(sandbox: sandbox, placeholder: "Reply to \(sandbox.agentLabel)", focused: $composing) { dismiss() }
             }
         }
+        .quickLookPreview($preview)
         .presentationDetents([.large, .medium])
         .presentationDragIndicator(.visible)
         .presentationBackground(Theme.bg)
         .task {
+            ReplyImageFiles.clear()
             do {
                 reply = try await app.reply(sandbox.name)
                 await app.markSeen(sandbox.name)
@@ -70,6 +88,9 @@ struct ReplySheet: View {
 /// shows as plain text.
 struct MarkdownView: View {
     let markdown: String
+    /// Draws a line that is only an image, ![alt](path). Without it the
+    /// alt text shows.
+    var image: ((_ alt: String, _ path: String) -> AnyView)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -141,6 +162,12 @@ struct MarkdownView: View {
             }
         case .rule:
             RowDivider()
+        case .image(let alt, let path):
+            if let image {
+                image(alt, path)
+            } else {
+                Text(alt.isEmpty ? path : alt).foregroundStyle(Theme.muted)
+            }
         }
     }
 
@@ -170,6 +197,13 @@ nonisolated enum MarkdownBlock: Equatable {
     case code(String)
     case table(header: [String], rows: [[String]])
     case rule
+    case image(alt: String, path: String)
+
+    /// The path of an image block.
+    var imagePath: String? {
+        if case .image(_, let path) = self { return path }
+        return nil
+    }
 
     static func parse(_ source: String) -> [MarkdownBlock] {
         let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -201,6 +235,10 @@ nonisolated enum MarkdownBlock: Equatable {
                     i += 1
                 }
                 blocks.append(.code(code.joined(separator: "\n")))
+                i += 1
+            } else if let img = parseImage(t) {
+                flush()
+                blocks.append(.image(alt: img.alt, path: img.path))
                 i += 1
             } else if let h = parseHeading(t) {
                 flush()
@@ -255,6 +293,32 @@ nonisolated enum MarkdownBlock: Equatable {
         }
         flush()
         return blocks
+    }
+
+    /// A line that is only an image: ![alt](path), or ![alt](<path>) for a
+    /// path with spaces, either with an optional "title". As in CommonMark,
+    /// a path with spaces outside angle brackets isn't an image, so the line
+    /// stays text and the reply sheet shows the image after the reply.
+    private static func parseImage(_ t: String) -> (alt: String, path: String)? {
+        guard t.hasPrefix("!["), t.hasSuffix(")"), let mid = t.range(of: "](") else { return nil }
+        let alt = String(t[t.index(t.startIndex, offsetBy: 2)..<mid.lowerBound])
+        let dest = t[mid.upperBound..<t.index(before: t.endIndex)].trimmingCharacters(in: .whitespaces)
+        let path: String
+        var title: Substring
+        if dest.hasPrefix("<"), let close = dest.firstIndex(of: ">") {
+            path = String(dest[dest.index(after: dest.startIndex)..<close])
+            title = dest[dest.index(after: close)...]
+        } else {
+            let end = dest.firstIndex(of: " ") ?? dest.endIndex
+            path = String(dest[..<end])
+            title = dest[end...]
+        }
+        title = title.drop { $0 == " " }
+        if !title.isEmpty {
+            guard title.count >= 2, let q = title.first, q == "\"" || q == "'", title.last == q else { return nil }
+        }
+        guard !alt.contains("]"), !path.isEmpty, !path.contains("\n") else { return nil }
+        return (alt, path)
     }
 
     private static func parseHeading(_ t: String) -> (level: Int, text: String)? {

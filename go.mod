@@ -8,6 +8,7 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/mattn/go-runewidth v0.0.31
+	github.com/yuin/goldmark v1.8.7
 	modernc.org/sqlite v1.60.1
 	rsc.io/qr v0.2.0
 )
