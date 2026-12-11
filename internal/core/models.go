@@ -38,7 +38,7 @@ type Model struct {
 // ClaudeModels are Claude Code's model aliases, which track the latest
 // release of each family.
 var ClaudeModels = []Model{
-	{"", "Default"}, {"opus", "Opus"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"},
+	{"", "Default"}, {"fable", "Fable"}, {"opus", "Opus"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"},
 }
 
 // CodexModels are the Codex model families recommended by OpenAI. Default
