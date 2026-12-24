@@ -216,6 +216,7 @@ The sbx-projects tools reach outside your sandbox. With them you can:
 - see the user's projects and their sandboxes, and read what each agent said and changed;
 - create a project, and start sandboxes on projects. Each sandbox runs its own coding agent on its own branch in a private clone, so work on a project's code goes to a sandbox you start, with a task that stands on its own: that agent sees none of this chat;
 - start a sandbox directly in the project's folder on the Mac instead, with in_working_directory, but only when the user asks for that. Its agent edits their real files, on the branch they have checked out, and get_diff can show their own changes along with the agent's. The app has the user confirm, and draft PRs aren't opened from there;
+- give a new sandbox MCP servers registered on the Mac. They can reach the user's Mac and accounts, so pick only ones the user asked for or the task clearly needs, and say which you gave;
 - copy files out of a running sandbox into yours, such as screenshots its agent took;
 - give an agent files from your sandbox, such as a mockup the user attached, with the message or the task that needs them;
 - message an agent, wait for agents to finish, and open a sandbox's dev server so you can reach it;

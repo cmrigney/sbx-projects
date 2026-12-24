@@ -47,6 +47,17 @@ func withChat(t *testing.T, seeds []sbx.MockSeed) (*fixture, *sbx.Mock) {
 	return f, mock
 }
 
+// reload has the monitor read the projects again.
+func (f *fixture) reload(t *testing.T) {
+	t.Helper()
+	m := f.srvHandler.Monitor
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.reload(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fixture) chatUntil(t *testing.T, ok func(assistant.Event) bool) assistant.Event {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -173,9 +184,7 @@ func TestTools(t *testing.T) {
 	if err := f.st.SetRemote(f.p.ID, "me/repo"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.srvHandler.Monitor.reload(); err != nil {
-		t.Fatal(err)
-	}
+	f.reload(t)
 	tb, h := NewToolbox(f.srvHandler), &toolHost{limit: 1, started: map[string]int64{}}
 	call := func(name, args string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -293,9 +302,7 @@ func TestToolsStartInTheWorkingDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.srvHandler.Monitor.reload(); err != nil {
-		t.Fatal(err)
-	}
+	f.reload(t)
 	tb, h := NewToolbox(f.srvHandler), &toolHost{limit: 3, started: map[string]int64{}}
 	call := func(name, args string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -383,6 +390,63 @@ func TestToolsStartInTheWorkingDirectory(t *testing.T) {
 	}
 	if got := git("status", "--porcelain", "-b"); got != "## wip\n?? draft.txt\n" {
 		t.Fatalf("status = %q", got)
+	}
+}
+
+func TestToolsPickMCPServers(t *testing.T) {
+	t.Parallel()
+	f, mock := withChat(t, nil)
+	mock.SetMCPServers([]sbx.MCPServer{{Name: "notion", Status: "ready"}, {Name: "mobile-device-manager", Status: "ready"},
+		{Name: "linear", Status: "needs-auth", NextStep: "sbx mcp auth linear"}, {Name: "odd", Status: "error"}})
+	remembered := []string{"notion"}
+	if err := f.st.SetMCPs(f.p.ID, remembered); err != nil {
+		t.Fatal(err)
+	}
+	f.reload(t)
+	tb, h := NewToolbox(f.srvHandler), &toolHost{limit: 5, started: map[string]int64{}}
+	call := func(name, args string) (string, error) {
+		return tb.Call(context.Background(), name, json.RawMessage(args), h)
+	}
+	var list []MCPServerView
+	if out, err := call("list_mcp_servers", `{}`); err != nil || json.Unmarshal([]byte(out), &list) != nil || len(list) != 4 ||
+		!list[1].Ready || list[2].Ready || list[2].NextStep != "sbx mcp auth linear" {
+		t.Fatalf("list: %s, %v", out, err)
+	}
+	for args, want := range map[string]string{
+		`["notion","nope"]`:   `no MCP server called "nope" on the user's Mac. The ones ready to use are notion, mobile-device-manager.`,
+		`["notion","linear"]`: "linear can't be used yet (needs auth). The user has to run this on their Mac first: sbx mcp auth linear.",
+		`["odd"]`:             "odd can't be used yet (error). The user has to fix that",
+		`["none"]`:            "no MCP server called",
+	} {
+		_, err := call("start_sandbox", `{"project":"repo","task":"Try it","mcp_servers":`+args+`}`)
+		if err == nil || !strings.Contains(err.Error(), want) || len(h.started) != 0 {
+			t.Fatalf("%s: %v, started %v", args, err, h.started)
+		}
+	}
+	for args, want := range map[string][]string{
+		``: nil,
+		`,"mcp_servers":["mobile-device-manager","mobile-device-manager"]`: {"mobile-device-manager"},
+	} {
+		out, err := call("start_sandbox", `{"project":"repo","task":"Try it"`+args+`}`)
+		var v SandboxView
+		if err != nil || json.Unmarshal([]byte(out), &v) != nil || !slices.Equal(v.MCPs, want) {
+			t.Fatalf("start %s: %s, %v", args, out, err)
+		}
+		f.waitFor(t, func(m map[string]SandboxView) bool { return m[v.Name].Running && !m[v.Name].Busy })
+		if got := mock.MCPs(v.Name); !slices.Equal(got, want) {
+			t.Fatalf("start %s: created with %v, want %v", args, got, want)
+		}
+		ps, err := f.st.Projects()
+		if err != nil || !slices.Equal(ps[0].MCPs, remembered) {
+			t.Fatalf("start %s: remembered %v, %v", args, ps[0].MCPs, err)
+		}
+	}
+	// The user's own pick in the form is still remembered.
+	if st := f.do(t, "POST", "/v1/sandboxes", `{"projectId":1,"agent":"claude","source":"branch","value":"x","clone":true,"mcps":["mobile-device-manager"]}`, nil); st != http.StatusAccepted {
+		t.Fatalf("create: %d", st)
+	}
+	if ps, _ := f.st.Projects(); !slices.Equal(ps[0].MCPs, []string{"mobile-device-manager"}) {
+		t.Fatalf("remembered %v", ps[0].MCPs)
 	}
 }
 

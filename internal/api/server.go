@@ -529,7 +529,13 @@ type CreateRequest struct {
 	// start with the agent's default and leave the remembered pick alone.
 	Effort *string  `json:"effort"`
 	MCPs   []string `json:"mcps"`
+	// keepMCPs leaves the project's remembered servers alone.
+	keepMCPs bool
 }
+
+// keepMCPsKey marks the context of a request whose servers are the
+// assistant's pick, not the user's.
+type keepMCPsKey struct{}
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	up := uploadFrom(r)
@@ -544,6 +550,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	req.keepMCPs = r.Context().Value(keepMCPsKey{}) != nil
 	m := s.Monitor
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -565,7 +572,7 @@ func (s *Server) startSandbox(req CreateRequest, up *upload) (v SandboxView, fin
 	}
 	p := &m.projects[i]
 	creq := core.CreateRequest{Agent: req.Agent, Source: req.Source, Value: req.Value, Task: req.Task, Clone: req.Clone,
-		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: true,
+		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: !req.keepMCPs,
 		Files: up.files, FilesDir: up.sandboxDir()}
 	if req.Effort != nil {
 		creq.Effort, creq.RememberEffort = *req.Effort, true

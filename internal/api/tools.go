@@ -71,9 +71,14 @@ var toolList = func() []assistant.Tool {
 				"branch":  text("The branch to work on, such as feat/health-check. Give each sandbox its own. With in_working_directory, leave it out: the agent works on the branch checked out there, and any other is refused."),
 				"in_working_directory": map[string]any{"type": "boolean", "description": "Work directly in the project's folder on the user's Mac instead of a private clone. Only when the user asks for it: the agent then edits their real files, alongside work they haven't committed, and shares them with everything else that uses the folder. " +
 					"The app asks the user to confirm, so call this without asking them yourself. It never switches branches there, so don't have the agent do so, or stash or discard anything, unless the user asked for that."},
+				"mcp_servers": map[string]any{"type": "array", "description": "MCP servers to give the agent, by their names in list_mcp_servers. It gets these and no others, and that can't be changed later. They can reach the user's Mac and accounts, so name only ones the user asked for or the task clearly needs, and tell the user which you gave. " +
+					"Left out, it starts with none, and can look for registered servers and add them itself.",
+					"items": text("A server's name")},
 				"files": files,
 				"agent": map[string]any{"type": "string", "enum": []string{"claude", "codex"}, "description": "The coding agent; claude unless the user asks for another"},
 			})},
+		{Name: "list_mcp_servers", Label: "Look at your MCP servers", Description: "Lists the MCP servers registered on the user's Mac, which start_sandbox can give a new sandbox. One that isn't ready can't be used until the user has run its nextStep on their Mac.",
+			Schema: object(nil, map[string]any{})},
 		{Name: "send_message", Label: "Message an agent", Description: "Sends a message to a sandbox's agent, starting the sandbox if it is stopped.",
 			Schema: object([]string{"sandbox", "text"}, map[string]any{"sandbox": sandbox, "text": text("The message"), "files": files})},
 		{Name: "wait_for_sandboxes", Label: "Wait for agents", Description: "Waits until any of the sandboxes' agents stops working, for up to 4 minutes, and returns how they all stand. Call it again to keep waiting.",
@@ -107,6 +112,7 @@ type toolArgs struct {
 	Text      string   `json:"text"`
 	Branch    string   `json:"branch"`
 	InPlace   bool     `json:"in_working_directory"`
+	MCPs      []string `json:"mcp_servers"`
 	Agent     string   `json:"agent"`
 	Port      int      `json:"port"`
 	Paths     []string `json:"paths"`
@@ -141,6 +147,13 @@ func (t *Toolbox) Call(ctx context.Context, name string, raw json.RawMessage, h 
 		return t.post(ctx, "/v1/projects", NewProjectRequest{Name: a.Name, CloneURL: a.CloneURL})
 	case "start_sandbox":
 		return t.start(ctx, a, h)
+	case "list_mcp_servers":
+		list, err := t.mcpServers(ctx)
+		if err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(list)
+		return shorten(string(b)), err
 	case "send_message":
 		h.Card(a.Sandbox)
 		ctx, err := t.withFiles(ctx, a.Files)
@@ -316,6 +329,10 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	if err := t.room(h); err != nil {
 		return "", err
 	}
+	mcps, err := t.pickMCPs(ctx, a.MCPs)
+	if err != nil {
+		return "", err
+	}
 	a.Branch = strings.TrimSpace(a.Branch)
 	if a.InPlace {
 		if err := t.confirmInPlace(ctx, p, a.Branch, h); err != nil {
@@ -325,7 +342,7 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	if a.Agent == "" {
 		a.Agent = "claude"
 	}
-	req := CreateRequest{ProjectID: p.ID, Agent: a.Agent, Source: "branch", Value: a.Branch, Task: a.Task, Clone: !a.InPlace, Kits: p.Kits}
+	req := CreateRequest{ProjectID: p.ID, Agent: a.Agent, Source: "branch", Value: a.Branch, Task: a.Task, Clone: !a.InPlace, Kits: p.Kits, MCPs: mcps}
 	// As the New sandbox form does, start with the picks remembered for
 	// the project.
 	switch a.Agent {
@@ -337,6 +354,7 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	if ctx, err = t.withFiles(ctx, a.Files); err != nil {
 		return "", err
 	}
+	ctx = context.WithValue(ctx, keepMCPsKey{}, true)
 	var v SandboxView
 	if err := t.call(ctx, "POST", "/v1/sandboxes", req, &v); err != nil {
 		return "", err
@@ -345,6 +363,60 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	h.Card(v.Name)
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+// mcpServers are the servers registered on the Mac.
+func (t *Toolbox) mcpServers(ctx context.Context) ([]MCPServerView, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	list, err := t.s.Monitor.svc.Backend.MCPServers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Could not list the MCP servers: %w", err)
+	}
+	out := []MCPServerView{}
+	for _, ms := range list {
+		out = append(out, mcpServerView(ms))
+	}
+	return out, nil
+}
+
+// pickMCPs checks the servers named for a new sandbox. As in the New sandbox
+// form, only registered ones that are ready can be picked.
+func (t *Toolbox) pickMCPs(ctx context.Context, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	list, err := t.mcpServers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w. Nothing was started", err)
+	}
+	var ready, picked []string
+	for _, ms := range list {
+		if ms.Ready {
+			ready = append(ready, ms.Name)
+		}
+	}
+	valid := "None are ready to use"
+	if len(ready) > 0 {
+		valid = "The ones ready to use are " + strings.Join(ready, ", ")
+	}
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		i := slices.IndexFunc(list, func(ms MCPServerView) bool { return ms.Name == n })
+		switch {
+		case i < 0:
+			return nil, fmt.Errorf("There's no MCP server called %q on the user's Mac. %s. The user can register another with sbx mcp add. Nothing was started", n, valid)
+		case !list[i].Ready:
+			fix := "The user has to fix that on their Mac first"
+			if next := list[i].NextStep; next != "" {
+				fix = "The user has to run this on their Mac first: " + next
+			}
+			return nil, fmt.Errorf("The MCP server %s can't be used yet (%s). %s. Nothing was started", n, cmp.Or(strings.ReplaceAll(list[i].Status, "-", " "), "not ready"), fix)
+		case !slices.Contains(picked, n):
+			picked = append(picked, n)
+		}
+	}
+	return picked, nil
 }
 
 // room refuses another sandbox once the user's limit are running.
