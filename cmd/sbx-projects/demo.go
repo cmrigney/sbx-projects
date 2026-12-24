@@ -76,7 +76,7 @@ func seedDemo(st *store.Store) *sbx.Mock {
 			},
 		}},
 		{skills, "Explain skill publishing in the CLI help", sbx.MockSeed{
-			Name: "gemini-docs-publish", Agent: "gemini", Workspace: skills.Path, Branch: "docs/publish-help",
+			Name: "opencode-docs-publish", Agent: "opencode", Workspace: skills.Path, Branch: "docs/publish-help",
 			Running: true, AgentUp: true, Clone: true, CPUs: 2, MemoryMiB: 4096, Age: 40 * time.Minute,
 		}},
 		{skills, "Review: pull errors include the skill reference", sbx.MockSeed{

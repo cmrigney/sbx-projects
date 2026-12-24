@@ -69,7 +69,7 @@ var toolList = func() []assistant.Tool {
 				"task":    text("What the agent should do. It sees nothing of this chat, so say everything it needs."),
 				"branch":  text("The branch to work on, such as feat/health-check. Give each sandbox its own."),
 				"files":   files,
-				"agent":   map[string]any{"type": "string", "enum": []string{"claude", "codex", "gemini"}, "description": "The coding agent; claude unless the user asks for another"},
+				"agent":   map[string]any{"type": "string", "enum": []string{"claude", "codex"}, "description": "The coding agent; claude unless the user asks for another"},
 			})},
 		{Name: "send_message", Label: "Message an agent", Description: "Sends a message to a sandbox's agent, starting the sandbox if it is stopped.",
 			Schema: object([]string{"sandbox", "text"}, map[string]any{"sandbox": sandbox, "text": text("The message"), "files": files})},
