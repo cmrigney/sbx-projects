@@ -100,6 +100,8 @@ func (m *Model) View() tea.View {
 		m.overlay(b, m.confirm.title, m.confirmLines(min(60, m.w-2)-4), min(60, m.w-2))
 	case m.prompt != nil:
 		m.overlay(b, m.prompt.title, m.promptLines(min(72, m.w-2)-4), min(72, m.w-2))
+	case m.chatOpen:
+		m.drawChat(b)
 	case m.help:
 		m.overlay(b, "Keys", m.helpLines(), min(66, m.w-2))
 	case m.reply:
@@ -731,6 +733,19 @@ func (m *Model) hints() []keyHint {
 		return append(h, keyHint{"esc", "Cancel", m.closeOverlay})
 	case m.prompt != nil:
 		return []keyHint{{"enter", m.prompt.action, m.submitPrompt}, {"esc", "Cancel", m.closeOverlay}}
+	case m.chatOpen:
+		h := []keyHint{{"enter", "Send", func() tea.Cmd { m.chat.submit(); return nil }}}
+		if m.chat.question() != nil {
+			h = []keyHint{{"1-9", "Answer", nil}}
+		}
+		if m.chat.busy() {
+			h = append(h, keyHint{"ctrl+x", "Stop", func() tea.Cmd { m.chat.stop(); return nil }})
+		}
+		if m.chat.hasPicture() {
+			h = append(h, keyHint{"ctrl+p", "Open picture", m.chat.showPicture})
+		}
+		return append(h, keyHint{"ctrl+n", "New chat", func() tea.Cmd { m.chat.note(m.chat.src.NewChat()); return nil }},
+			keyHint{"ctrl+o", "Model", func() tea.Cmd { m.chat.nextModel(); return nil }}, keyHint{"ctrl+t", "Shell", m.chatShell}, keyHint{"↑↓", "Scroll", nil}, keyHint{"esc", "Close", m.toggleChat})
 	case m.help:
 		return []keyHint{{"esc", "Close help", m.closeOverlay}}
 	case m.reply:
@@ -763,8 +778,11 @@ func (m *Model) hints() []keyHint {
 		h = append(h, m.acts(it)...)
 	}
 	newFn := func() tea.Cmd { m.openNew(); return nil }
-	h = append(h, keyHint{"n", "New", newFn}, keyHint{"?", "More keys", m.toggleHelp})
-	return h
+	h = append(h, keyHint{"n", "New", newFn})
+	if m.chat != nil {
+		h = append(h, keyHint{"a", "Assistant", m.toggleChat})
+	}
+	return append(h, keyHint{"?", "More keys", m.toggleHelp})
 }
 
 func (m *Model) msgLine() Line {
@@ -941,6 +959,25 @@ func (m *Model) overlayScroll(b *Buf, title string, lines []Line, w int, scroll 
 	b.paint(1, b.h-len(kb), b.w-2, len(kb), kb, 0)
 }
 
+// drawChat puts the assistant over the lists.
+func (m *Model) drawChat(b *Buf) {
+	kb := keyLines(m.hints(), b.w-2, cDim)
+	w := min(100, b.w-2)
+	h := max(6, b.h-2-len(kb))
+	x := (b.w - w) / 2
+	b.fade()
+	b.hit(0, 0, b.w, b.h, m.toggleChat)
+	b.hit(x, 1, w, h, func() tea.Cmd { return nil })
+	b.clear(x, 1, w, h)
+	title := "Assistant"
+	if t := printable(m.chat.state.Title); t != "" {
+		title += " · " + trunc(t, max(8, w-20))
+	}
+	b.box(x, 1, w, h, title, true)
+	m.chat.draw(b, x+2, 2, w-4, h-2, m.spin)
+	b.paint(1, b.h-len(kb), b.w-2, len(kb), kb, 0)
+}
+
 func (m *Model) closeOverlay() tea.Cmd {
 	m.help, m.modal, m.prompt, m.confirm, m.reply, m.diff, m.log = false, nil, nil, nil, false, nil, nil
 	return nil
@@ -957,7 +994,7 @@ func (m *Model) helpLines() []Line {
 	var out []Line
 	out = append(out, sec("Moving around", [][2]string{
 		{"tab  shift-tab", "Next or previous pane"}, {"j k   ↑ ↓", "Move in a list, scroll details"},
-		{"h l   ← →", "Switch detail tabs, or panes"}, {"[ ]", "Previous or next project"}, {"1 2 3", "Activity, Changes, Setup"},
+		{"h l   ← →", "Switch detail tabs, or panes"}, {"[ ]", "Previous or next project"}, {"a", "Ask the assistant"}, {"1 2 3", "Activity, Changes, Setup"},
 	})...)
 	out = append(out, sec("Sandboxes", [][2]string{
 		{"enter", "Attach to the agent (starts it if needed)"}, {"n", "New sandbox"}, {"i", "Send the agent a message"},

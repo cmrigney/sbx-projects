@@ -55,6 +55,34 @@ When `gh` is installed, press `g` instead of `y` to also publish a new project t
 
 A **project** is a git repository. The per-feature layout lets you run separate tasks in private clones and branches; press `m` to switch to one sandbox for the repository. Sandboxes run detached and keep running after you quit the dashboard, until you stop them.
 
+## Ask the assistant
+
+The assistant is a chat that belongs to no project. It can look across all of them, start sandboxes and tell you how they're going, or work something out in a sandbox of its own. Press `a` in the dashboard, tap the button in the corner of the iPhone or web app, or choose **Assistant** on a Wio Terminal. They all show the same conversation.
+
+Some things to ask:
+
+- *What needs me right now?*
+- *Make a project called tide-clock and start an agent on a first version.*
+- *Try five different designs for the settings page, each in its own sandbox. When they're done, open each one and tell me which works best.*
+
+In the iPhone and web apps you can attach photos and files to a message, up to 20 and 100 MB at a time, or paste a screenshot in a browser. They're copied into its sandbox, and it can hand them on: attach a mockup and say *start a sandbox on tide-clock to build this*.
+
+It shows each step it takes, with a card for every sandbox it touches; choose the card to open that sandbox. What it can do outside its own sandbox:
+
+- See projects and sandboxes, and read agents' replies and diffs.
+- Create projects, start sandboxes (each on its own clone and branch), message agents and wait for them. It can give an agent files from its own sandbox with a task or a message.
+- Open a port of a sandbox **it started**, so it can reach that sandbox's dev server. The port is published on `127.0.0.1` only, and only the assistant's sandbox is allowed to reach it.
+- Look at pages with [Playwright](https://hub.docker.com/r/sbx/playwright) and headless Chromium, which are installed in its sandbox, and show you the screenshots.
+- Copy files, such as an agent's screenshots, from any running sandbox into its own, up to 20 MB each, to look at them or show you.
+- Open a draft pull request, after you confirm.
+- Remove sandboxes **it started**, after you confirm. It asks once for the whole list, and commits that weren't pushed are lost.
+
+Screenshots show in the chat, several side by side to compare. In the iPhone and web apps, tap one to see it full size, share or save it. The dashboard and the Wio Terminal draw a coarse preview; in the dashboard, click it or press `Ctrl+P` for the newest to open it in your image viewer. The chat keeps its own copies, so they stay when the sandbox stops, until you start a new chat or they pass 200 MB together, when the oldest go.
+
+It has no tool to remove any other sandbox, publish a project to GitHub, or touch your local checkout. It can run 6 of the sandboxes it started at once; change that, or its model, in the chat's settings in the iPhone and web apps (`Ctrl+O` changes the model in the dashboard).
+
+Your first message creates its sandbox, `sbx-assistant`, which has no folder of your Mac mounted. If Claude isn't signed in there, the chat says so and offers a shell in that sandbox (`Ctrl+T` in the dashboard) to run `claude auth login`. **New chat** clears the conversation but keeps the sandbox and its files; `sbx rm sbx-assistant` removes those too.
+
 ## Shortcuts worth learning
 
 Keys are case-sensitive. Sandbox actions apply to the selected sandbox; move out of the Projects pane with `Tab` before attaching.
@@ -92,6 +120,7 @@ An orange **●** and bold sandbox title mean there’s an unread reply. Read it
 | `m` | Switch between per-feature and per-repository layouts |
 | `K` | Set default kits for new sandboxes |
 | `e` | Open the project in your local editor |
+| `a` | Ask the assistant |
 | `L` | Show the debug log |
 | `?` | Show the keyboard reference |
 | `q` | Quit the dashboard |
@@ -152,6 +181,8 @@ Everything goes through the `sbx` CLI.
 
 Sandboxes are created detached, so they keep running until you stop them.
 
+**The assistant** is Claude Code in a sandbox created with Docker's `claude-acp` and `playwright` kits (which need `sbx` 0.45 or later) and reached over the [Agent Client Protocol](https://agentclientprotocol.com): `sbx exec -i` runs its `claude-agent-acp`, with the Playwright kit's variables set. Its sbx-projects tools are an MCP server carried [over that same connection](https://agentclientprotocol.com/rfds/mcp-over-acp.md), so there is no port or token for another sandbox to find. The conversation is kept in the projects database. When both the dashboard and `sbx-projects api` run, the API runs the assistant and the dashboard shows the same chat; `assistant.lock` beside the database makes sure only one does. Ports it opens use `sbx ports` and `sbx policy allow network --sandbox sbx-assistant localhost:PORT`.
+
 <details>
 <summary>How agent status and hooks work</summary>
 
@@ -192,6 +223,7 @@ From the app you can:
 - Open a draft pull request, check out the branch on your Mac, and stop, resume or remove a sandbox.
 - Create a sandbox with the same choices as the New sandbox form.
 - Start a project: an empty repo or a clone of a URL, made in your projects folder on the Mac (see [`--projects-dir`](#the-api)). Give it a first instruction and an agent starts on it right away; otherwise the New sandbox form opens on the new project. A new empty repo can also be published to GitHub as a private repo, which is off unless you turn it on.
+- Ask [the assistant](#ask-the-assistant), from the button in the corner. It knows which sandbox you have open, so "what is this one doing?" works. A dot on the button means it's working, has replied, or needs an answer.
 - Pair with more than one Mac and switch between them from the Mac's name at the top of the list.
 
 To try it, build the app from [`ios/`](ios/README.md) in Xcode, then run the API on your Mac and scan the QR code it shows:
@@ -231,7 +263,7 @@ It has the same look as the iPhone app, taken from the app icon: navy and mint, 
   <img src="docs/images/web-reply.png" width="200" alt="An agent's last reply rendered as markdown in a sheet, with a box to reply">
 </p>
 
-On a wider screen the list and the open sandbox sit side by side, and the TUI's keys work: `n` new sandbox, `/` search, `1`–`3` tabs, `i` message, `t` last reply, `p` draft PR, `c` check out, `s`/`r` stop/resume and `x` remove.
+On a wider screen the list and the open sandbox sit side by side, and the TUI's keys work: `n` new sandbox, `/` search, `1`–`3` tabs, `i` message, `t` last reply, `p` draft PR, `c` check out, `s`/`r` stop/resume, `x` remove and `a` for [the assistant](#ask-the-assistant), whose chat floats over the page while you carry on.
 
 ![The web app on a desktop browser, with the sandbox list on the left and the selected sandbox's question and activity on the right](docs/images/web-desktop.png)
 
@@ -280,4 +312,11 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `POST /v1/sandboxes` | Create a sandbox, as the New sandbox form does |
 | `GET /v1/options?project=ID` | Agents, models, reasoning levels, MCP servers and the project's defaults for that form |
 | `POST /v1/projects` `{"name", "cloneUrl", "publish", "task"}` | Start a project in the projects folder, empty or cloned, and its first sandbox when there's a task. It answers once the project exists. Devices only name the project, never a path |
+| `GET /v1/assistant`, `GET /v1/assistant/events` | The chat with the assistant, and its change stream: a `snapshot`, then a `change` with the items that changed |
+| `POST /v1/assistant/messages` `{"text", "sandbox"}` | Say something to it, with the sandbox open in the app if any. Send a `multipart/form-data` body with `text`, `sandbox` and `file` parts to attach files. This and the next three rows answer 202; what comes of them arrives on the stream |
+| `POST /v1/assistant/answer` `{"item", "option"}` | Answer a question it asked |
+| `POST /v1/assistant/cancel`, `…/new` | Stop it, and start a new chat |
+| `POST /v1/assistant/settings` `{"model", "limit"}` | Change its model, or how many of its sandboxes may run at once |
+| `GET /v1/assistant/images/{id}` | A picture in the chat, from the `image` of an `image` item. Answers 404 once it isn't kept anymore |
+| `GET /v1/assistant/terminal?cols=&rows=` | The chat drawn as a terminal, over a WebSocket like a sandbox's. With `&shell=1`, a shell in its sandbox |
 | `GET /v1/project-options` | Where new projects go, and whether `gh` on the Mac can publish them |

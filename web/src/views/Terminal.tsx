@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { terminalClose, type Sandbox } from "../api";
+import { terminalClose } from "../api";
 import { useApp } from "../store";
 import { Icon, back } from "../components";
 
@@ -48,10 +48,13 @@ const keys: { label: string; aria: string; data: string }[] = [
 /**
  * The agent's session, as Enter attaches to it in the TUI. Leaving
  * detaches; the agent keeps running. With shell, a shell in the sandbox
- * instead, as $ opens one.
+ * instead, as $ opens one. No sandbox means the assistant's.
  */
-export function TerminalView({ sandbox, shell = false }: { sandbox: Sandbox; shell?: boolean }) {
+export function TerminalView({ sandbox, shell = false, onClose }: { sandbox: { name: string } | null; shell?: boolean; onClose?: () => void }) {
   const { client } = useApp();
+  const name = sandbox?.name ?? null;
+  const label = name ?? "Assistant";
+  const leave = onClose ?? (() => back(name === null ? { page: "list" } : { page: "sandbox", name }));
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<XTerm | null>(null);
   const send = useRef<(data: string) => void>(() => {});
@@ -97,7 +100,7 @@ export function TerminalView({ sandbox, shell = false }: { sandbox: Sandbox; she
       t.open(host.current);
       fit.fit();
       t.focus();
-      ws = client.terminal(sandbox.name, t.cols, t.rows, shell);
+      ws = client.terminal(name, t.cols, t.rows, shell);
       ws.onopen = () => setPhase({ kind: "open" });
       ws.onmessage = (e) => t.write(new Uint8Array(e.data as ArrayBuffer));
       ws.onclose = (e) => {
@@ -118,7 +121,7 @@ export function TerminalView({ sandbox, shell = false }: { sandbox: Sandbox; she
       t.dispose();
       term.current = null;
     };
-  }, [client, sandbox.name, shell, attempt]);
+  }, [client, name, shell, attempt]);
 
   const again = () => {
     setPhase({ kind: "connecting" });
@@ -131,15 +134,15 @@ export function TerminalView({ sandbox, shell = false }: { sandbox: Sandbox; she
   };
 
   return (
-    <div className="term-page" style={viewport} role="dialog" aria-modal aria-label={`${sandbox.name} ${shell ? "shell" : "terminal"}`}>
+    <div className="term-page" style={viewport} role="dialog" aria-modal aria-label={`${label} ${shell ? "shell" : "terminal"}`}>
       <header className="term-bar">
-        <button className="ghost back-btn" onClick={() => back({ page: "sandbox", name: sandbox.name })}>
+        <button className="ghost back-btn" onClick={leave}>
           <Icon name="back" size={18} />
           {shell ? "Close" : "Detach"}
         </button>
         <span className="term-title">
           <span className={`term-dot ${phase.kind}`} />
-          {sandbox.name}
+          {label}
           {shell && <span className="term-kind">shell</span>}
         </span>
         <kbd className="hint">{shell ? "exit" : "ctrl+b d"}</kbd>
@@ -155,8 +158,8 @@ export function TerminalView({ sandbox, shell = false }: { sandbox: Sandbox; she
                   <Icon name="terminal" size={16} /> {shell ? "Open another shell" : "Attach again"}
                 </button>
               )}
-              <button className="btn small" onClick={() => back({ page: "sandbox", name: sandbox.name })}>
-                Back to {sandbox.name}
+              <button className="btn small" onClick={leave}>
+                Back to {label}
               </button>
             </div>
           </div>

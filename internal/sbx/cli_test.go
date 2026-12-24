@@ -28,6 +28,23 @@ func TestCreatePassesKitsAndMCPs(t *testing.T) {
 	}
 }
 
+func TestCreateWithoutAFolder(t *testing.T) {
+	dir := t.TempDir()
+	argv := filepath.Join(dir, "argv")
+	bin := filepath.Join(dir, "sbx")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$*\" >> "+argv+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewCLI(bin).Create(context.Background(), CreateOptions{Name: "n", Agent: "claude", Kits: []string{"./a"}, MCPs: []string{"notion"}}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(argv)
+	want := "create --name n --kit ./a --static-mcp notion claude\nrun -d --name n\n"
+	if string(b) != want {
+		t.Fatalf("ran %q, want %q", b, want)
+	}
+}
+
 func TestMCPServersReadsTheJSONListing(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "sbx")

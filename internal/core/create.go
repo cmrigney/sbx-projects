@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +37,10 @@ type CreateRequest struct {
 	MCPs []string
 	// RememberMCPs makes MCPs the project's pick for its next sandbox.
 	RememberMCPs bool
+	// Files on the host are copied into FilesDir in the sandbox before the
+	// agent starts, and the task names them there.
+	Files    []string
+	FilesDir string
 }
 
 // Create records a new sandbox and returns the steps that make it: sbx
@@ -105,6 +111,11 @@ func (s *Service) Create(p *store.Project, r CreateRequest, taken func(string) b
 	if r.Source == "pr" && prompt == "" {
 		prompt = ReviewPrompt
 	}
+	var inside []string
+	for _, f := range r.Files {
+		inside = append(inside, path.Join(r.FilesDir, filepath.Base(f)))
+	}
+	prompt = AttachNote(prompt, inside)
 	be, st := s.Backend, s.Store
 	opts := sbx.CreateOptions{Name: name, Agent: r.Agent, Path: p.Path, Clone: r.Clone, Kits: r.Kits, MCPs: r.MCPs}
 	steps := []Step{{Busy: "Creating the sandbox", Verb: "Creating", Run: func(ctx context.Context) (string, error) {
@@ -133,6 +144,9 @@ func (s *Service) Create(p *store.Project, r CreateRequest, taken func(string) b
 					rec.Branch = b
 				}
 			}})
+	}
+	if len(r.Files) > 0 {
+		steps = append(steps, s.copyIn(name, r.FilesDir, r.Files))
 	}
 	steps = append(steps, s.StartAgent(rec, prompt, false))
 	return rec, steps, nil

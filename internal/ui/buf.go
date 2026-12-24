@@ -397,6 +397,14 @@ func newTheme(dark bool) *theme {
 }
 
 func (t *theme) style(fg, bg string, bold bool) lipgloss.Style {
+	// A picture's colours are given as they are, and are too many to keep.
+	if strings.HasPrefix(fg, "#") {
+		s := lipgloss.NewStyle().Foreground(lipgloss.Color(fg))
+		if strings.HasPrefix(bg, "#") {
+			s = s.Background(lipgloss.Color(bg))
+		}
+		return s
+	}
 	k := cell{fg: fg, bg: bg, bold: bold}
 	if s, ok := t.cache[k]; ok {
 		return s

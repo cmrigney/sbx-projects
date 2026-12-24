@@ -98,6 +98,13 @@ struct SandboxListView: View {
                 path = []
                 newSheet = nil
             }
+            .onChange(of: app.openRequest, initial: true) { _, name in
+                guard let name else { return }
+                app.openRequest = nil
+                // Already open when the chat was opened from it.
+                if path.last != name { path.append(name) }
+            }
+            .assistantButton()
             .overlay { EmptyList(visible: visibleCount, filter: filter, query: query) { newSheet = .project } }
         }
     }

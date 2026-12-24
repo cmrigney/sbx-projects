@@ -148,9 +148,7 @@ func (s *Service) SendFiles(rec *store.Sandbox, running, agentUp bool, text, dir
 	return append([]Step{attach}, steps...)
 }
 
-// copyIn makes dir in the sandbox and copies each file into it under its
-// own name. dir is made by the caller, so it needs no quoting beyond
-// what's here.
+// copyIn is CopyFiles as a step.
 func (s *Service) copyIn(name, dir string, files []string) Step {
 	be := s.Backend
 	busy := "Attaching a file"
@@ -158,20 +156,27 @@ func (s *Service) copyIn(name, dir string, files []string) Step {
 		busy = fmt.Sprintf("Attaching %d files", len(files))
 	}
 	return Step{Busy: busy, Verb: "Attaching files to", Run: func(ctx context.Context) (string, error) {
-		if _, err := be.Exec(ctx, name, fmt.Sprintf("mkdir -p '%s'", dir)); err != nil {
-			return "", err
-		}
-		for _, f := range files {
-			if err := be.CopyIn(ctx, name, f, path.Join(dir, filepath.Base(f))); err != nil {
-				return "", err
-			}
-		}
-		// The copies keep the Mac user's uid, so the agent can read them
-		// but not change or delete them. Giving them to the sandbox's user
-		// needs sudo, which a sandbox may not allow, so it is only tried.
-		_, err := be.Exec(ctx, name, fmt.Sprintf(`sudo -n chown -R "$(id -u):$(id -g)" '%s' 2>/dev/null || true`, dir))
-		return "", err
+		return "", CopyFiles(ctx, be, name, dir, files)
 	}}
+}
+
+// CopyFiles makes dir in a running sandbox and copies each file on the host
+// into it under its own name. dir is made by the caller, so it needs no
+// quoting beyond what's here.
+func CopyFiles(ctx context.Context, be sbx.Backend, name, dir string, files []string) error {
+	if _, err := be.Exec(ctx, name, fmt.Sprintf("mkdir -p '%s'", dir)); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := be.CopyIn(ctx, name, f, path.Join(dir, filepath.Base(f))); err != nil {
+			return err
+		}
+	}
+	// The copies keep the Mac user's uid, so the agent can read them but
+	// not change or delete them. Giving them to the sandbox's user needs
+	// sudo, which a sandbox may not allow, so it is only tried.
+	_, err := be.Exec(ctx, name, fmt.Sprintf(`sudo -n chown -R "$(id -u):$(id -g)" '%s' 2>/dev/null || true`, dir))
+	return err
 }
 
 // AttachNote adds the paths of attached files to a message, on the same

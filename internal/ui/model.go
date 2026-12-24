@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/cmrigney/sbx-projects/internal/agent"
 	"github.com/cmrigney/sbx-projects/internal/applog"
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
 	"github.com/cmrigney/sbx-projects/internal/store"
@@ -60,6 +62,8 @@ type Options struct {
 	// LogPath is shown in the help, so users know where to look when
 	// something goes wrong. Empty when logging is off.
 	LogPath string
+	// Chat is the assistant; nil turns it off.
+	Chat assistant.Chat
 	// Logs returns the latest log entries for the log view; nil when
 	// logging is off.
 	Logs func() []applog.Entry
@@ -101,6 +105,9 @@ type Model struct {
 	spin  int
 
 	help bool
+	// chat is the assistant's, kept with what's typed while it's closed.
+	chat     *chatView
+	chatOpen bool
 	// reply shows the selected agent's last reply; rsc scrolls it.
 	reply   bool
 	rsc     int
@@ -127,6 +134,10 @@ func New(o Options) (*Model, error) {
 		probes: map[string]*agent.Probe{}, probing: map[string]bool{}, probeAt: map[string]time.Time{},
 		busy: map[string]string{}, noProbeUntil: map[string]time.Time{}, focus: focusList,
 		hostCPUs: o.HostCPUs, hostMemMiB: o.HostMemMiB, logPath: o.LogPath, logs: o.Logs,
+	}
+	if o.Chat != nil {
+		m.chat = newChatView(o.Chat)
+		m.chat.viewing, m.chat.open, m.chat.show = m.viewing, m.openFromChat, m.openPicture
 	}
 	if m.hostCPUs == 0 {
 		m.hostCPUs = runtime.NumCPU()
@@ -329,6 +340,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.onDiff(msg)
 	case mcpListMsg:
 		msg.form.onMCPList(msg)
+	case chatMsg:
+		return m, m.chat.update(msg)
+	case pictureMsg:
+		return m, m.chat.gotPicture(msg)
+	case pictureOpenedMsg:
+		m.chat.note(msg.err)
+		return m, nil
 	case projectNext:
 		m.making = msg.steps[0].Busy
 		return m, m.projectStep(msg.p, msg.name, msg.steps)
@@ -350,7 +368,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.onKey(msg)
 	case tea.PasteMsg:
-		if f := m.activeField(); f != nil {
+		if m.chatOpen {
+			m.chat.paste(msg.Content)
+		} else if f := m.activeField(); f != nil {
 			f.insert(strings.ReplaceAll(msg.Content, "\n", " "))
 		}
 	case tea.MouseClickMsg:
@@ -368,7 +388,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if mo.Button == tea.MouseWheelUp {
 			d = -1
 		}
-		if m.log != nil {
+		if m.chatOpen {
+			m.chat.scroll(d)
+		} else if m.log != nil {
 			m.log.scroll(d)
 		} else if m.diff != nil {
 			m.diff.sc = max(0, m.diff.sc+d)
@@ -402,7 +424,8 @@ func (m *Model) onList(msg listMsg) tea.Cmd {
 		delete(m.recs, name)
 		delete(m.probes, name)
 	}
-	m.loose = r.Loose
+	// The assistant's sandbox has its own place.
+	m.loose = slices.DeleteFunc(r.Loose, func(b sbx.Sandbox) bool { return b.Name == assistant.SandboxName })
 	if r.Adopted > 0 {
 		m.reloadOrWarn()
 	}
@@ -653,6 +676,60 @@ func (m *Model) runningCount() (n, cpus int, mem int64) {
 }
 
 // Actions.
+
+func (m *Model) toggleChat() tea.Cmd {
+	if m.chat == nil {
+		return nil
+	}
+	if m.chatOpen = !m.chatOpen; !m.chatOpen {
+		m.chat.close()
+		return nil
+	}
+	m.chat.err, m.chat.follow = "", true
+	return m.chat.listen()
+}
+
+// chatShell opens a shell in the assistant's sandbox, to sign in to its
+// agent.
+func (m *Model) chatShell() tea.Cmd {
+	if m.chat.state.Status == assistant.StatusIdle && len(m.chat.items) == 0 {
+		m.chat.err = "The assistant has no sandbox until your first message"
+		return nil
+	}
+	return tea.ExecProcess(m.be.Interactive(assistant.SandboxName, agent.ShellArgv()...), func(err error) tea.Msg {
+		return execDoneMsg{err: err}
+	})
+}
+
+// viewing is what the user has selected, which "this" in a message to the
+// assistant may mean.
+func (m *Model) viewing() assistant.Viewing {
+	var v assistant.Viewing
+	if p := m.cur(); p != nil {
+		v.Project = p.Name
+	}
+	if it, ok := m.selItem(); ok {
+		v.Sandbox = it.name()
+	}
+	return v
+}
+
+// openFromChat selects a sandbox the assistant named.
+func (m *Model) openFromChat(name string) tea.Cmd {
+	rec := m.recs[name]
+	if rec == nil {
+		// One it has just started may not have been read yet.
+		m.reloadOrWarn()
+		if rec = m.recs[name]; rec == nil {
+			m.chat.err = name + " is gone"
+			return nil
+		}
+	}
+	cmd := m.toggleChat()
+	m.selectProject(rec.ProjectID)
+	m.selectName(name)
+	return cmd
+}
 
 func (m *Model) attachCmd(name string) tea.Cmd {
 	m.markSeen(name)

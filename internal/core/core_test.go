@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -298,7 +300,13 @@ func TestSendFilesCopiesOnceTheSandboxIsUp(t *testing.T) {
 		}
 	}
 
-	if err := Run(context.Background(), s.SendFiles(rec, false, false, "hi", "/tmp/x", []string{"/host/a.png", "/host/b.txt"})); err != nil {
+	files := []string{filepath.Join(t.TempDir(), "a.png"), filepath.Join(t.TempDir(), "b.txt")}
+	for _, f := range files {
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Run(context.Background(), s.SendFiles(rec, false, false, "hi", "/tmp/x", files)); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(mock.Copied("n"), ","); got != "/tmp/x/a.png,/tmp/x/b.txt" {

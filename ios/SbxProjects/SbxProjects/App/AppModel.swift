@@ -31,6 +31,18 @@ final class AppModel {
     private(set) var sandboxes: [String: Sandbox] = [:]
     /// Why sbx couldn't list sandboxes on the Mac, if it couldn't.
     private(set) var listError: String?
+    /// The chat with the assistant; nil until it's known, and with a Mac
+    /// whose sbx-projects has none.
+    private(set) var chat: Chat?
+    private(set) var chatError: String?
+    /// Whether the assistant has said something since the chat was open.
+    private(set) var chatUnread = false
+    /// Shows the chat.
+    var chatOpen = false
+    /// The sandbox that was on screen when the chat opened.
+    private(set) var chatViewing: String?
+    /// A sandbox picked in the chat, for the list to open.
+    var openRequest: String?
     private(set) var pairing = false
     var pairingError: String?
     var toast: Toast?
@@ -39,6 +51,9 @@ final class AppModel {
 
     private var client: APIClient?
     private var streamTask: Task<Void, Never>?
+    private var chatTask: Task<Void, Never>?
+    /// The newest item of the chat the reader has seen.
+    private var chatSeen: Int64?
     /// Sandboxes with an action started from this device, whose outcome is
     /// shown as a toast.
     private var pending: Set<String> = []
@@ -74,11 +89,15 @@ final class AppModel {
     func connect() {
         guard client != nil, streamTask == nil else { return }
         streamTask = Task { await runStream() }
+        chatTask?.cancel()
+        chatTask = Task { await runChat() }
     }
 
     func disconnect() {
         streamTask?.cancel()
         streamTask = nil
+        chatTask?.cancel()
+        chatTask = nil
     }
 
     /// Reconnects, which starts again from a fresh snapshot.
@@ -171,6 +190,38 @@ final class AppModel {
             }
         default:
             break
+        }
+    }
+
+    /// Follows the chat beside the main stream, which looks after the route
+    /// to the Mac and says when this device is signed out.
+    private func runChat() async {
+        while !Task.isCancelled {
+            guard connection == .live, let client else {
+                try? await Task.sleep(for: .milliseconds(200))
+                continue
+            }
+            do {
+                for try await event in client.chatEvents() {
+                    if Task.isCancelled { return }
+                    let next = Chat.applying(event, to: chat)
+                    chat = next
+                    chatError = nil
+                    let last = next.items.last?.id ?? 0
+                    // What was there when the app opened isn't news.
+                    if chatOpen || chatSeen == nil {
+                        chatSeen = last
+                    }
+                    chatUnread = !next.state.busy && last > (chatSeen ?? 0)
+                }
+            } catch APIError.server(status: 404, _) {
+                chat = nil
+                return
+            } catch {
+                if Task.isCancelled { return }
+                chatError = error.localizedDescription
+            }
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
@@ -300,6 +351,12 @@ final class AppModel {
         projects = []
         sandboxes = [:]
         listError = nil
+        chat = nil
+        chatError = nil
+        chatSeen = nil
+        chatUnread = false
+        chatOpen = false
+        openRequest = nil
         pending = []
         finishedEarly = [:]
         toast = nil
@@ -336,6 +393,10 @@ final class AppModel {
         try await api().image(name, path: path)
     }
 
+    func chatImage(_ id: Int64) async throws -> Data {
+        try await api().chatImage(id)
+    }
+
     func options(project: Int64) async throws -> Options {
         try await api().options(project: project)
     }
@@ -344,7 +405,7 @@ final class AppModel {
         try await api().projectOptions()
     }
 
-    func terminal(_ name: String, cols: Int, rows: Int, shell: Bool = false) throws -> URLSessionWebSocketTask {
+    func terminal(_ name: String?, cols: Int, rows: Int, shell: Bool = false) throws -> URLSessionWebSocketTask {
         try api().terminal(name, cols: cols, rows: rows, shell: shell)
     }
 
@@ -466,6 +527,62 @@ final class AppModel {
             toast = Toast(message: w, ok: false)
         }
         return res
+    }
+
+    // MARK: The assistant
+
+    func openChat(viewing: String?) {
+        chatViewing = viewing
+        ReplyImageFiles.clear()
+        chatOpen = true
+        markChatSeen()
+    }
+
+    func markChatSeen() {
+        chatSeen = chat?.items.last?.id ?? chatSeen
+        chatUnread = false
+    }
+
+    /// Closes the chat and shows a sandbox it named.
+    func openFromChat(_ name: String) {
+        chatOpen = false
+        openRequest = name
+    }
+
+    /// Runs a request of the chat's, whose outcome arrives on its stream.
+    @discardableResult
+    private func chatting(_ fn: (APIClient) async throws -> Void) async -> Bool {
+        do {
+            try await fn(api())
+            return true
+        } catch {
+            toast = Toast(message: error.localizedDescription, ok: false)
+            return false
+        }
+    }
+
+    func sendChat(_ text: String, viewing: String?, files: [Attachment]) async -> Bool {
+        await chatting { try await $0.sendChat(text, viewing: viewing, files: files) }
+    }
+
+    func answerChat(_ item: Int64, _ option: String) async {
+        await chatting { try await $0.answerChat(item, option) }
+    }
+
+    func stopChat() async {
+        await chatting { try await $0.actOnChat("cancel") }
+    }
+
+    func newChat() async {
+        await chatting { try await $0.actOnChat("new") }
+    }
+
+    func setChatModel(_ model: String) async {
+        await chatting { try await $0.setChat(model: model) }
+    }
+
+    func setChatLimit(_ limit: Int) async {
+        await chatting { try await $0.setChat(limit: limit) }
     }
 
     // MARK: Lists

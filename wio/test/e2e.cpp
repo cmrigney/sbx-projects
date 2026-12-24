@@ -152,6 +152,38 @@ int main(int argc, char **argv) {
     tls.close();
   }
 
+  // The assistant is the first row, so one press opens it.
+  r.p.press(KEY_ENTER);
+  CHECK(r.waitFor("Message the assistant", 15000), "opens the assistant");
+  CHECK(r.waitFor(" Assistant  "), "names it in the bar");
+  r.p.type("what are my agents doing?");
+  r.p.press(KEY_ENTER);
+  CHECK(r.waitFor("Two things need you", 20000), "the assistant answers");
+  r.shot("04c-assistant");
+  r.p.type("show me a screenshot");
+  r.p.press(KEY_ENTER);
+  CHECK(r.waitFor("B: orange accent", 20000), "the assistant shows pictures");
+  CHECK(r.waitFor("A reads better", 20000), "and says what's in them");
+  r.shot("04c-assistant-picture");
+  r.p.type("open a pr");
+  r.p.press(KEY_ENTER);
+  CHECK(r.waitFor("Waiting for your answer", 20000), "the assistant asks before opening a PR");
+  r.shot("04d-assistant-ask");
+  r.p.type("no");  // as dictation would
+  r.p.press(BTN_A);
+  r.p.press(BTN_A);
+  CHECK(r.waitFor("I left", 20000), "answers it in words, with a double tap of A for Enter");
+  r.p.press(BTN_C);
+  CHECK(r.waitFor("All sandboxes"), "leaves the assistant for the projects");
+  r.p.press(KEY_ENTER);
+  CHECK(r.waitFor("I left", 15000), "the chat is still there on coming back");
+  r.run(300);
+  r.p.press(BTN_B_HOLD);
+  CHECK(r.waitFor("Closed the assistant", 8000), "holding B with nothing to stop closes it");
+  r.p.press(KEY_ESC);
+  CHECK(r.waitFor("All sandboxes"), "back at the projects from the assistant");
+
+  r.p.press(KEY_DOWN);
   r.p.press(KEY_ENTER);
   CHECK(r.waitFor("Enter  C back"), "opens all sandboxes");
   r.shot("05-sandboxes");
@@ -205,6 +237,7 @@ int main(int argc, char **argv) {
   r.p.press(KEY_ESC);
   CHECK(r.waitFor("All sandboxes"), "projects fit at the large size");
   r.shot("14-projects-large");
+  r.p.press(KEY_DOWN);
   r.p.press(KEY_ENTER);
   CHECK(r.waitFor("Enter  C back"), "sandboxes fit at the large size");
   r.shot("15-sandboxes-large");
@@ -337,6 +370,7 @@ int main(int argc, char **argv) {
   CHECK(r.waitFor("All sandboxes"), "leaves the form");  // opened from all sandboxes
 
   // The 5-way menu: copy a reply, paste it, and start a review of the PR it links to.
+  r.p.press(KEY_DOWN);
   r.p.press(KEY_ENTER);
   CHECK(r.waitFor("Enter  C back"), "opens the list for the menu");
   bool found = false;

@@ -486,12 +486,15 @@ void App::vtReply(void *ctx, const uint8_t *data, size_t len) {
 }
 
 void App::attach(const char *name, bool shell) {
-  if (name != termName_) snprintf(termName_, sizeof(termName_), "%s", name);
+  termAssistant_ = !name;
+  if (name != termName_) snprintf(termName_, sizeof(termName_), "%s", name ? name : "Assistant");
   termShell_ = shell;
-  busy(shell ? "Opening a shell" : "Attaching");
+  busy(termAssistant_ ? "Opening the assistant" : shell ? "Opening a shell" : "Attaching");
   char suffix[48], path[128];
   snprintf(suffix, sizeof(suffix), "/terminal?cols=%d&rows=%d%s", gridCols, termRows, shell ? "&shell=1" : "");
-  if (!sandboxPath(path, sizeof(path), name, suffix)) {
+  if (termAssistant_) {
+    snprintf(path, sizeof(path), "/v1/assistant%s", suffix);
+  } else if (!sandboxPath(path, sizeof(path), name, suffix)) {
     snprintf(closedText_, sizeof(closedText_), "The sandbox's name is too long for the Wio.");
     canReattach_ = false;
     go(V_CLOSED);
@@ -817,6 +820,15 @@ void App::detach() {
   termOpen_ = false;
   ws_.close();
   vt_.reset();
+  leaveTerminal();
+}
+
+// Goes back to where the terminal was opened from. The assistant may have made projects.
+void App::leaveTerminal() {
+  if (termAssistant_) {
+    loadHome();
+    return;
+  }
   loadSandboxes();
   go(V_DETAIL);
 }
@@ -1144,10 +1156,10 @@ void App::handle(const Input &in) {
         return;
       }
       if (in.key == BTN_B || (in.key == KEY_TEXT && in.ch == 'n')) {
-        openNewForm(sel_ > 0 && sel_ <= projectCount_ ? sel_ - 1 : 0);
+        openNewForm(sel_ > 1 && sel_ <= projectCount_ + 1 ? sel_ - 2 : 0);
         return;
       }
-      handleList(in, projectCount_ + 3);
+      handleList(in, projectCount_ + 4);
       break;
     case V_SANDBOXES:
       if (in.key == BTN_A || (in.key == KEY_TEXT && in.ch == 'r')) {
@@ -1209,10 +1221,9 @@ void App::handle(const Input &in) {
       break;
     case V_CLOSED:
       if (isSelect(in.key) && canReattach_) {
-        attach(termName_, termShell_);
+        attach(termAssistant_ ? nullptr : termName_, termShell_);
       } else if (isBack(in.key) || isSelect(in.key)) {
-        loadSandboxes();
-        go(V_DETAIL);
+        leaveTerminal();
       }
       break;
     case V_NOTICE:
@@ -1301,10 +1312,13 @@ void App::activate() {
     }
     case V_PROJECTS:
       if (sel_ == 0) {
+        attach(nullptr, false);
+        return;
+      } else if (sel_ == 1) {
         filterProject_ = -1;
-      } else if (sel_ <= projectCount_) {
-        filterProject_ = projects_[sel_ - 1].id;
-      } else if (sel_ == projectCount_ + 1) {
+      } else if (sel_ <= projectCount_ + 1) {
+        filterProject_ = projects_[sel_ - 2].id;
+      } else if (sel_ == projectCount_ + 2) {
         openNewForm(0);
         return;
       } else {
@@ -1679,7 +1693,7 @@ void App::drawWifi() {
 void App::drawProjects() {
   header("Projects");
   footer("Enter open  B new  A refresh");
-  const int count = projectCount_ + 3;
+  const int count = projectCount_ + 4;
   if (sel_ >= count) sel_ = count - 1;
   const int rows = LIST_BOTTOM - LIST_TOP;
   keepVisible(sel_, top_, rows);
@@ -1689,18 +1703,21 @@ void App::drawProjects() {
     const uint16_t bg = on ? C_SELECT : C_BG;
     for (int c = 0; c < gridCols; c++) gridA_.put(row, c, ' ', C_TEXT, bg);
     if (i == 0) {
+      const int after = text(row, 1, "Assistant", C_ACCENT, bg, 40);
+      text(row, after + 1, "ask about anything", C_MUTED, bg, gridCols - after - 2);
+    } else if (i == 1) {
       text(row, 1, "All sandboxes", C_ACCENT, bg, 40);
       char n[8];
       snprintf(n, sizeof(n), "%d", sandboxCount_);
       text(row, gridCols - 1 - strlen(n), n, C_MUTED, bg, 6);
-    } else if (i <= projectCount_) {
-      const ProjectInfo &pr = projects_[i - 1];
+    } else if (i <= projectCount_ + 1) {
+      const ProjectInfo &pr = projects_[i - 2];
       const int after = text(row, 1, pr.name, C_TEXT, bg, gridCols - 6);
       text(row, after + 1, pr.branch, C_MUTED, bg, gridCols - after - 6);
       char n[8];
       snprintf(n, sizeof(n), "%d", pr.sandboxes);
       text(row, gridCols - 1 - strlen(n), n, C_MUTED, bg, 6);
-    } else if (i == projectCount_ + 1) {
+    } else if (i == projectCount_ + 2) {
       text(row, 1, "+ New sandbox", C_OK, bg, 40);
     } else {
       text(row, 1, "Settings", C_MUTED, bg, 40);

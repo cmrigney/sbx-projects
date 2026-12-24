@@ -56,6 +56,18 @@ arduino-cli compile --upload --fqbn Seeeduino:samd:seeed_wio_terminal -p <port> 
 The keyboard's arrows, Enter, Esc and Tab work in lists and forms. In the terminal, every key goes
 to the session, including Ctrl and Alt combinations.
 
+## Assistant
+
+**Assistant**, first on the home screen, opens a chat that belongs to no project: ask what your agents
+are doing, or have it start sandboxes. It's the same conversation the iPhone and web apps show.
+Screenshots it shows you are drawn as a coarse preview; open the chat on a phone or computer to see
+them in full.
+
+You can use it by voice alone: press **A**, speak, press **A** again, then double-tap **A** to send.
+When it asks you something, type or say the answer's name or "yes" or "no", then send that. Double-tap
+**B** stops what it's doing. Holding **B** clears what's typed, then stops, then closes the chat. The
+5-way scrolls, and **C** goes back to the home screen while the assistant carries on.
+
 ## Dictation
 
 Speak a reply instead of typing it. Set it up once on the Mac, then restart the server:

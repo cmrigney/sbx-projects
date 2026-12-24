@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -31,10 +32,12 @@ const maxUploadFiles = 20
 // upload is a message's text and the files sent with it, saved in a
 // directory on the host until they are copied into the sandbox.
 type upload struct {
-	text  string
-	dir   string
-	files []string
-	id    string
+	text string
+	// sandbox is the one open in the app, sent to the assistant.
+	sandbox string
+	dir     string
+	files   []string
+	id      string
 }
 
 // readUpload reads a multipart message: a "text" field and any number of
@@ -74,6 +77,13 @@ func readUpload(w http.ResponseWriter, r *http.Request) (*upload, error) {
 				return nil, fail(http.StatusRequestEntityTooLarge, "The message is too long. Keep it under %d KB", maxText>>10)
 			}
 			up.text = string(b)
+		case "sandbox":
+			b, err := io.ReadAll(io.LimitReader(part, 1<<10))
+			if err != nil {
+				up.remove()
+				return nil, uploadErr(err)
+			}
+			up.sandbox = string(b)
 		case "file":
 			if len(up.files) == maxUploadFiles {
 				up.remove()
@@ -90,6 +100,35 @@ func readUpload(w http.ResponseWriter, r *http.Request) (*upload, error) {
 		part.Close()
 	}
 	return up, nil
+}
+
+type uploadKey struct{}
+
+// uploadFrom is the files the assistant's tools send with a request, which
+// come with its context as they are on the host already.
+func uploadFrom(r *http.Request) *upload {
+	if up, ok := r.Context().Value(uploadKey{}).(*upload); ok {
+		return up
+	}
+	return &upload{}
+}
+
+func isForm(r *http.Request) bool {
+	mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return mt == "multipart/form-data"
+}
+
+// removeAfter deletes the host's copy of the files once finished closes, or
+// now when nothing was started.
+func (u *upload) removeAfter(finished <-chan error) {
+	if finished == nil {
+		u.remove()
+		return
+	}
+	go func() {
+		<-finished
+		u.remove()
+	}()
 }
 
 // saveFile writes an uploaded file that anyone can read. sbx cp keeps the

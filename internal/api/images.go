@@ -84,15 +84,21 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	// Served as the image it claims to be and nothing else. Opened on its
-	// own it can't run script, though the types allowed can't anyway.
+	writeImage(w, ctype, safeName(path.Base(p)), img.Data)
+}
+
+// writeImage serves data as the image it claims to be and nothing else.
+// Opened on its own it can't run script, though the types allowed can't
+// anyway.
+func writeImage(w http.ResponseWriter, ctype, name string, data []byte) {
+	h := w.Header()
 	h.Set("Content-Type", ctype)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": safeName(path.Base(p))}))
-	h.Set("Content-Length", strconv.Itoa(len(img.Data)))
+	h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+	h.Set("Content-Length", strconv.Itoa(len(data)))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(img.Data)
+	_, _ = w.Write(data)
 }
 
 // requestTag is the tag in an If-None-Match header that names one, as the

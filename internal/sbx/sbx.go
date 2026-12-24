@@ -4,6 +4,7 @@ package sbx
 import (
 	"context"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
 	"strconv"
@@ -132,6 +133,8 @@ func (s Sandbox) Workspace() string {
 type CreateOptions struct {
 	Name  string
 	Agent string
+	// Path is the host folder the sandbox shares. Empty makes a sandbox
+	// with no host folder, whose files live only inside it.
 	Path  string
 	Clone bool
 	// Kits are mixin kit references, each passed as --kit.
@@ -176,6 +179,14 @@ type Backend interface {
 	CopyIn(ctx context.Context, name, src, dst string) error
 	// Exec runs a bash script in the sandbox's workspace and returns stdout.
 	Exec(ctx context.Context, name, script string) (string, error)
+	// Connect runs argv in a running sandbox and returns its stdin and
+	// stdout, for a program that speaks a protocol over them. Closing the
+	// connection ends the program.
+	Connect(name string, argv ...string) (io.ReadWriteCloser, error)
+	// AllowHostPort lets the sandbox reach a port on the host's localhost,
+	// at host.docker.internal, and DenyHostPort takes that back.
+	AllowHostPort(ctx context.Context, name string, port int) error
+	DenyHostPort(ctx context.Context, name string, port int) error
 	// Interactive returns a command that takes over the terminal.
 	Interactive(name string, argv ...string) *exec.Cmd
 }
