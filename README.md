@@ -71,15 +71,16 @@ It shows each step it takes, with a card for every sandbox it touches; choose th
 
 - See projects and sandboxes, and read agents' replies and diffs.
 - Create projects, start sandboxes (each on its own clone and branch), message agents and wait for them. It can give an agent files from its own sandbox with a task or a message.
+- Start a sandbox directly in a project's folder on your Mac when you ask for that, after you confirm. The question names the folder and the branch checked out there. The agent edits your real files on that branch, alongside anything you haven't committed; asking for another branch is refused, as sbx-projects never switches it for you.
 - Open a port of a sandbox **it started**, so it can reach that sandbox's dev server. The port is published on `127.0.0.1` only, and only the assistant's sandbox is allowed to reach it. That access ends when the port is unpublished or the sandbox stops or is removed; if you do that with `sbx` itself, it ends the next time sbx-projects lists your sandboxes. A port you published yourself stays published when the assistant is done with it.
 - Look at pages with [Playwright](https://hub.docker.com/r/sbx/playwright) and headless Chromium, which are installed in its sandbox, and show you the screenshots.
 - Copy files, such as an agent's screenshots, from any running sandbox into its own, up to 20 MB each, to look at them or show you.
-- Open a draft pull request, after you confirm.
-- Remove sandboxes **it started**, after you confirm. It asks once for the whole list, and commits that weren't pushed are lost.
+- Open a draft pull request from a sandbox on a private clone, after you confirm.
+- Remove sandboxes **it started**, after you confirm. It asks once for the whole list, and commits in a private clone that weren't pushed are lost. A sandbox working in your project's folder leaves the folder and the changes in it.
 
 Screenshots show in the chat, several side by side to compare. In the iPhone and web apps, tap one to see it full size, share or save it. The dashboard and the Wio Terminal draw a coarse preview; in the dashboard, click it or press `Ctrl+P` for the newest to open it in your image viewer. The chat keeps its own copies, so they stay when the sandbox stops, until you start a new chat or they pass 200 MB together, when the oldest go.
 
-It has no tool to remove any other sandbox, publish a project to GitHub, or touch your local checkout. It can run 6 of the sandboxes it started at once; change that, or its model, in the chat's settings in the iPhone and web apps (`Ctrl+O` changes the model in the dashboard).
+It has no tool to remove any other sandbox or publish a project to GitHub, and it reaches your local checkout only through a sandbox you agreed to start there. It can run 6 of the sandboxes it started at once; change that, or its model, in the chat's settings in the iPhone and web apps (`Ctrl+O` changes the model in the dashboard).
 
 Your first message creates its sandbox, `sbx-assistant`, which has no folder of your Mac mounted. If Claude isn't signed in there, the chat says so and offers a shell in that sandbox (`Ctrl+T` in the dashboard) to run `claude auth login`. **New chat** clears the conversation but keeps the sandbox and its files; `sbx rm sbx-assistant` removes those too.
 

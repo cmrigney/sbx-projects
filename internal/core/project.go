@@ -239,6 +239,23 @@ func initRepo(ctx context.Context, path string) (err error) {
 	return err
 }
 
+// CurrentBranch is the branch checked out in the project's own folder, or ""
+// when none is, as in the middle of a rebase.
+func (s *Service) CurrentBranch(p store.Project) (string, error) {
+	if s.Demo {
+		return p.DefaultBranch, nil
+	}
+	if in, err := gitOut(p.Path, "rev-parse", "--is-inside-work-tree"); err != nil || in != "true" {
+		return "", fmt.Errorf("Could not read the git checkout in %s", p.Path)
+	}
+	b, err := gitOut(p.Path, "symbolic-ref", "--quiet", "--short", "HEAD")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return "", nil
+	}
+	return b, err
+}
+
 func gitOut(dir string, args ...string) (string, error) {
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
 	return strings.TrimSpace(string(out)), err

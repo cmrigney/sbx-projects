@@ -185,6 +185,19 @@ func TestChatAnswersAQuestion(t *testing.T) {
 	}
 }
 
+// The question before an agent works in the user's folder has a long path in
+// it, and all of it has to show on a Wio Terminal's narrow screen.
+func TestChatShowsALongPathInAQuestion(t *testing.T) {
+	dir := "/Users/someone/Development/clients/a-rather-long-project-name"
+	c := newChatView(&fakeChat{ev: assistant.Event{Type: "snapshot", State: assistant.State{Status: "waiting"}, Items: []assistant.Item{
+		{ID: 1, Kind: "ask", Text: "Start an agent directly in your project folder " + dir + ", on branch main?",
+			Options: []assistant.Option{{ID: "yes", Label: "Start there"}, {ID: "no", Label: "Don't"}}}}}})
+	got := chatText(c, 32, 16)
+	if flat := strings.Join(strings.Fields(got), ""); !strings.Contains(flat, dir+",onbranchmain?") || !strings.Contains(got, "Start there") {
+		t.Fatalf("cut short:\n%s", got)
+	}
+}
+
 func TestChatScrollsAndFollows(t *testing.T) {
 	c := newChatView(&fakeChat{ev: assistant.Event{Type: "snapshot", State: assistant.State{Status: "idle"},
 		Items: []assistant.Item{{ID: 1, Kind: "text", Text: strings.Repeat("line\n\n", 30) + "the end"}}}})

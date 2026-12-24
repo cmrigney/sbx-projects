@@ -2811,6 +2811,7 @@ section:first-child > .diff-file {
 .chat-ask p,
 .chat-error p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .chat-ask .button-row,
 .chat-error .btn {

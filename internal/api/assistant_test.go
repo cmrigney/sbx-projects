@@ -13,6 +13,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
+	"github.com/cmrigney/sbx-projects/internal/store"
 )
 
 // withChat gives the fixture an assistant, and returns its mock.
@@ -140,10 +142,15 @@ type toolHost struct {
 	cards   []string
 	shown   []assistant.Picture
 	limit   int
+	// asking runs while a question is open.
+	asking func()
 }
 
 func (h *toolHost) Confirm(_ context.Context, q, _ string) bool {
 	h.asked = append(h.asked, q)
+	if h.asking != nil {
+		h.asking()
+	}
 	return h.yes
 }
 func (h *toolHost) Card(s string) { h.cards = append(h.cards, s) }
@@ -252,6 +259,130 @@ func TestTools(t *testing.T) {
 	left := f.waitFor(t, func(m map[string]SandboxView) bool { _, there := m[v.Name]; return !there })
 	if _, there := left["claude-a"]; !there || len(h.started) != 0 || len(mock.Allowed(assistant.SandboxName)) != 0 {
 		t.Fatalf("left %v, started %v, allowed %v", left, h.started, mock.Allowed(assistant.SandboxName))
+	}
+}
+
+func TestToolsStartInTheWorkingDirectory(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := filepath.Join(t.TempDir(), "site")
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=T", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return string(out)
+	}
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git("init", "-q", "-b", "wip")
+	git("commit", "-q", "--allow-empty", "-m", "first")
+	git("branch", "other")
+	draft := filepath.Join(dir, "draft.txt")
+	if err := os.WriteFile(draft, []byte("not committed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := withChat(t, nil)
+	f.srvHandler.Monitor.svc.Demo = false // so the real checkout is read
+	p, err := f.st.AddProject(store.Project{Name: "site", Path: dir, Remote: "me/site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.srvHandler.Monitor.reload(); err != nil {
+		t.Fatal(err)
+	}
+	tb, h := NewToolbox(f.srvHandler), &toolHost{limit: 3, started: map[string]int64{}}
+	call := func(name, args string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return tb.Call(ctx, name, json.RawMessage(args), h)
+	}
+	start := func(args string) (SandboxView, error) {
+		t.Helper()
+		var v SandboxView
+		out, err := call("start_sandbox", `{"project":"site","task":"Tidy up"`+args+`}`)
+		if err == nil {
+			err = json.Unmarshal([]byte(out), &v)
+			f.waitFor(t, func(m map[string]SandboxView) bool { return m[v.Name].Running && !m[v.Name].Busy })
+		}
+		return v, err
+	}
+	refused := func(args, want string, asked int) {
+		t.Helper()
+		if _, err := start(args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("start %s: %v; want an error with %q", args, err, want)
+		}
+		if len(h.asked) != asked || len(h.started) != 0 {
+			t.Fatalf("start %s: asked %q, started %v", args, h.asked, h.started)
+		}
+	}
+
+	// Another branch would mean switching, so it is refused before asking.
+	refused(`,"in_working_directory":true,"branch":"other"`, "on branch wip", 0)
+	refused(`,"in_working_directory":true,"branch":"feat/new"`, "doesn't switch branches", 0)
+	refused(`,"in_working_directory":true`, "Declined", 1)
+	if q := h.asked[0]; !strings.Contains(q, dir) || !strings.Contains(q, "on branch wip") || !strings.Contains(q, "real files") {
+		t.Fatalf("asked %q", q)
+	}
+	h.yes = true
+	h.asking = func() { git("checkout", "-q", "other") }
+	refused(`,"in_working_directory":true`, "Another branch was checked out", 2)
+	h.asking = nil
+	git("checkout", "-q", "--detach")
+	refused(`,"in_working_directory":true,"branch":"wip"`, "no branch checked out", 2)
+	git("checkout", "-q", "wip")
+
+	direct, err := start(`,"in_working_directory":true,"branch":"wip"`)
+	if err != nil || direct.Clone || direct.ProjectID != p.ID || len(h.asked) != 3 {
+		t.Fatalf("direct = %+v, %v; asked %q", direct, err, h.asked)
+	}
+	if _, err := start(`,"in_working_directory":true`); err != nil {
+		t.Fatalf("with no branch: %v", err)
+	}
+	// A private clone is the default, and starts unasked.
+	asked := len(h.asked)
+	clone, err := start(`,"branch":"feat/x"`)
+	if err != nil || !clone.Clone || clone.Branch != "feat/x" || len(h.asked) != asked {
+		t.Fatalf("clone = %+v, %v; asked %q", clone, err, h.asked)
+	}
+	// Ones in the working directory count toward the limit.
+	if _, err := start(`,"in_working_directory":true`); err == nil || !strings.Contains(err.Error(), "most the user allows") || len(h.asked) != asked {
+		t.Fatalf("over the limit: %v; asked %q", err, h.asked)
+	}
+	// There is no PR to ask about.
+	if _, err := call("open_draft_pr", fmt.Sprintf(`{"sandbox":%q}`, direct.Name)); err == nil || !strings.Contains(err.Error(), "private clone") || len(h.asked) != asked {
+		t.Fatalf("PR: %v; asked %q", err, h.asked)
+	}
+
+	remove := func(want string, names ...string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string][]string{"sandboxes": names})
+		if _, err := call("remove_sandboxes", string(b)); err != nil {
+			t.Fatal(err)
+		}
+		if q := h.asked[len(h.asked)-1]; !strings.HasSuffix(q, want) {
+			t.Fatalf("asked %q, want %q", q, want)
+		}
+	}
+	var second string
+	for n := range h.started {
+		if n != direct.Name && n != clone.Name {
+			second = n
+		}
+	}
+	remove("? Your project folder and the changes in it stay.", direct.Name)
+	remove("? Commits in private clones that weren't pushed are lost. Your project folders and the changes in them stay.", second, clone.Name)
+	// The user's checkout is as they left it.
+	if b, err := os.ReadFile(draft); err != nil || string(b) != "not committed" {
+		t.Fatalf("draft: %q, %v", b, err)
+	}
+	if got := git("status", "--porcelain", "-b"); got != "## wip\n?? draft.txt\n" {
+		t.Fatalf("status = %q", got)
 	}
 }
 

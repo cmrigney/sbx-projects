@@ -38,8 +38,9 @@ const maxToolText = 60_000
 
 // Toolbox lets the assistant do what the apps can, through the same
 // handlers and so the same checks. It leaves out what can lose work or
-// reaches further than the user asked: removing sandboxes it didn't start,
-// publishing to GitHub, and touching the project's own checkout.
+// reaches further than the user asked: removing sandboxes it didn't start and
+// publishing to GitHub. The user has to agree before an agent is started in
+// the project's own checkout.
 type Toolbox struct{ s *Server }
 
 func NewToolbox(s *Server) *Toolbox { return &Toolbox{s} }
@@ -63,13 +64,15 @@ var toolList = func() []assistant.Tool {
 		{Name: "get_diff", Label: "Read a diff", Description: "The changes a sandbox's agent has made, against its base branch.", Schema: object([]string{"sandbox"}, map[string]any{"sandbox": sandbox})},
 		{Name: "create_project", Label: "Create a project", Description: "Makes a new project on the user's Mac: an empty git repo, or a clone of a repo.",
 			Schema: object([]string{"name"}, map[string]any{"name": text("The project's folder name"), "clone_url": text("A git URL to clone instead of starting empty")})},
-		{Name: "start_sandbox", Label: "Start a sandbox", Description: "Starts a new sandbox on a project, with a coding agent working on a task in its own private clone and branch. Returns at once; the agent works on its own.",
+		{Name: "start_sandbox", Label: "Start a sandbox", Description: "Starts a new sandbox on a project, with a coding agent working on a task in its own private clone and branch, unless in_working_directory is set. Returns at once; the agent works on its own.",
 			Schema: object([]string{"project", "task"}, map[string]any{
 				"project": text("The project's name"),
 				"task":    text("What the agent should do. It sees nothing of this chat, so say everything it needs."),
-				"branch":  text("The branch to work on, such as feat/health-check. Give each sandbox its own."),
-				"files":   files,
-				"agent":   map[string]any{"type": "string", "enum": []string{"claude", "codex"}, "description": "The coding agent; claude unless the user asks for another"},
+				"branch":  text("The branch to work on, such as feat/health-check. Give each sandbox its own. With in_working_directory, leave it out: the agent works on the branch checked out there, and any other is refused."),
+				"in_working_directory": map[string]any{"type": "boolean", "description": "Work directly in the project's folder on the user's Mac instead of a private clone. Only when the user asks for it: the agent then edits their real files, alongside work they haven't committed, and shares them with everything else that uses the folder. " +
+					"The app asks the user to confirm, so call this without asking them yourself. It never switches branches there, so don't have the agent do so, or stash or discard anything, unless the user asked for that."},
+				"files": files,
+				"agent": map[string]any{"type": "string", "enum": []string{"claude", "codex"}, "description": "The coding agent; claude unless the user asks for another"},
 			})},
 		{Name: "send_message", Label: "Message an agent", Description: "Sends a message to a sandbox's agent, starting the sandbox if it is stopped.",
 			Schema: object([]string{"sandbox", "text"}, map[string]any{"sandbox": sandbox, "text": text("The message"), "files": files})},
@@ -81,9 +84,9 @@ var toolList = func() []assistant.Tool {
 		{Name: assistant.ShowImages, Label: "Show pictures", Description: "Shows the user images from your sandbox in the chat, in this order, such as screenshots you took. PNG, JPEG and GIF. The chat keeps its own copy.",
 			Schema: object([]string{"images"}, map[string]any{"images": map[string]any{"type": "array", "minItems": 1, "maxItems": assistant.MaxImages,
 				"items": object([]string{"path", "caption"}, map[string]any{"path": text("The file in your sandbox"), "caption": text("A few words that say what it shows")})}})},
-		{Name: "open_draft_pr", Label: "Open a draft PR", Description: "Asks a sandbox's agent to push its branch and open a draft pull request. The app asks the user to confirm, so call this without asking them yourself.",
+		{Name: "open_draft_pr", Label: "Open a draft PR", Description: "Asks a sandbox's agent to push its branch and open a draft pull request. Only for sandboxes on a private clone. The app asks the user to confirm, so call this without asking them yourself.",
 			Schema: object([]string{"sandbox"}, map[string]any{"sandbox": sandbox})},
-		{Name: "remove_sandboxes", Label: "Remove sandboxes", Description: "Deletes sandboxes you started, with their clones and any commits that weren't pushed. The app asks the user to confirm once for the whole list, so call this without asking them yourself.",
+		{Name: "remove_sandboxes", Label: "Remove sandboxes", Description: "Deletes sandboxes you started. A private clone goes too, with any commits that weren't pushed; one started in the working directory leaves the user's folder as it is. The app asks the user to confirm once for the whole list, so call this without asking them yourself.",
 			Schema: object([]string{"sandboxes"}, map[string]any{"sandboxes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1}})},
 		{Name: "open_port", Label: "Open a port", Description: "Makes a server running in a sandbox you started reachable from yours, and returns its URL. The server must listen on 0.0.0.0. A dev server may also need host.docker.internal among its allowed hosts.",
 			Schema: object([]string{"sandbox", "port"}, map[string]any{"sandbox": sandbox, "port": map[string]any{"type": "integer", "description": "The port in the sandbox"}})},
@@ -103,6 +106,7 @@ type toolArgs struct {
 	Task      string   `json:"task"`
 	Text      string   `json:"text"`
 	Branch    string   `json:"branch"`
+	InPlace   bool     `json:"in_working_directory"`
 	Agent     string   `json:"agent"`
 	Port      int      `json:"port"`
 	Paths     []string `json:"paths"`
@@ -151,6 +155,9 @@ func (t *Toolbox) Call(ctx context.Context, name string, raw json.RawMessage, h 
 		var v SandboxView
 		if err := t.call(ctx, "GET", box, nil, &v); err != nil {
 			return "", err
+		}
+		if !v.Clone {
+			return "", fmt.Errorf("%s works directly in the project's folder, and pull requests are opened from sandboxes on a private clone", a.Sandbox)
 		}
 		if !h.Confirm(ctx, fmt.Sprintf("Push %s from %s and open a draft PR on GitHub?", orThis(v.Branch), a.Sandbox), "Open draft PR") {
 			return "", errors.New("Declined by the user")
@@ -306,19 +313,19 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	if err != nil {
 		return "", err
 	}
-	running := 0
-	for _, v := range t.own(h) {
-		if v.Running || v.Busy {
-			running++
-		}
+	if err := t.room(h); err != nil {
+		return "", err
 	}
-	if limit := h.Limit(); running >= limit {
-		return "", fmt.Errorf("%d of the sandboxes you started are running, which is the most the user allows. Wait for some to be stopped, or ask the user to raise the limit in the assistant's settings", limit)
+	a.Branch = strings.TrimSpace(a.Branch)
+	if a.InPlace {
+		if err := t.confirmInPlace(ctx, p, a.Branch, h); err != nil {
+			return "", err
+		}
 	}
 	if a.Agent == "" {
 		a.Agent = "claude"
 	}
-	req := CreateRequest{ProjectID: p.ID, Agent: a.Agent, Source: "branch", Value: a.Branch, Task: a.Task, Clone: true, Kits: p.Kits}
+	req := CreateRequest{ProjectID: p.ID, Agent: a.Agent, Source: "branch", Value: a.Branch, Task: a.Task, Clone: !a.InPlace, Kits: p.Kits}
 	// As the New sandbox form does, start with the picks remembered for
 	// the project.
 	switch a.Agent {
@@ -338,6 +345,49 @@ func (t *Toolbox) start(ctx context.Context, a toolArgs, h assistant.Host) (stri
 	h.Card(v.Name)
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+// room refuses another sandbox once the user's limit are running.
+func (t *Toolbox) room(h assistant.Host) error {
+	running := 0
+	for _, v := range t.own(h) {
+		if v.Running || v.Busy {
+			running++
+		}
+	}
+	if limit := h.Limit(); running >= limit {
+		return fmt.Errorf("%d of the sandboxes you started are running, which is the most the user allows. Wait for some to be stopped, or ask the user to raise the limit in the assistant's settings", limit)
+	}
+	return nil
+}
+
+// confirmInPlace has the user agree to an agent working in the project's own
+// folder. As when they start one there themselves, it works on whatever is
+// checked out, so a request for another branch is refused: switching could
+// disturb their work.
+func (t *Toolbox) confirmInPlace(ctx context.Context, p store.Project, branch string, h assistant.Host) error {
+	svc := t.s.Monitor.svc
+	current, err := svc.CurrentBranch(p)
+	if err != nil {
+		return err
+	}
+	on := "on branch " + current
+	if current == "" {
+		on = "with no branch checked out"
+	}
+	if branch != "" && branch != current {
+		return fmt.Errorf("The project's folder is %s, and the app doesn't switch branches there. Leave branch out to work on what is checked out, start a private clone for %s, or ask the user to switch first", on, branch)
+	}
+	if !h.Confirm(ctx, fmt.Sprintf("Start an agent directly in your project folder %s, %s? It will edit your real files there, alongside anything you haven't committed.", p.Path, on), "Start there") {
+		return errors.New("Declined by the user")
+	}
+	// The answer can take a while, so look again.
+	if now, err := svc.CurrentBranch(p); err != nil {
+		return err
+	} else if now != current {
+		return fmt.Errorf("Another branch was checked out in %s while the user was asked. Nothing was started", p.Path)
+	}
+	return t.room(h)
 }
 
 // withFiles reads files out of the assistant's own sandbox to go with the
@@ -535,7 +585,21 @@ func (t *Toolbox) remove(ctx context.Context, names []string, h assistant.Host) 
 	if len(names) > 1 {
 		q, yes = fmt.Sprintf("Remove %d sandboxes: %s?", len(names), strings.Join(names, ", ")), "Remove all"
 	}
-	if !h.Confirm(ctx, q+" Commits that weren't pushed are lost.", yes) {
+	clones := 0
+	for _, n := range names {
+		if before[n].Clone {
+			clones++
+		}
+	}
+	lost := "Commits that weren't pushed are lost."
+	switch clones {
+	case len(names):
+	case 0:
+		lost = "Your project folder and the changes in it stay."
+	default:
+		lost = "Commits in private clones that weren't pushed are lost. Your project folders and the changes in them stay."
+	}
+	if !h.Confirm(ctx, q+" "+lost, yes) {
 		return "", errors.New("Declined by the user")
 	}
 	var removed, failed []string
