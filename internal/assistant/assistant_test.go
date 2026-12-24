@@ -319,6 +319,39 @@ func TestSaysWhatTheUserIsLookingAt(t *testing.T) {
 	}
 }
 
+func TestModelCanBePickedBeforeTheFirstMessage(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var calls []string
+	r := newRig(t, nil, "", 0, scripted(func(m string, p json.RawMessage) (any, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch m {
+		case "session/new":
+			return map[string]any{"sessionId": "s"}, nil
+		case "session/set_config_option":
+			calls = append(calls, string(p))
+		case "session/prompt":
+			calls = append(calls, "prompt")
+			return map[string]string{"stopReason": "end_turn"}, nil
+		}
+		return map[string]any{}, nil
+	}))
+	r.until(t, "the models", func(ev Event) bool {
+		return slices.ContainsFunc(ev.State.Models, func(o Option) bool { return o == Option{ID: "opus", Label: "Opus"} })
+	})
+	model := "opus"
+	must(t, r.Configure(&model, nil))
+	r.until(t, "the pick", func(ev Event) bool { return ev.State.Model == "opus" })
+	must(t, r.Send("hello", Viewing{}, Upload{}))
+	r.until(t, "the prompt", func(Event) bool { mu.Lock(); defer mu.Unlock(); return len(calls) > 1 })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 2 || !strings.Contains(calls[0], `"value":"opus"`) || calls[1] != "prompt" {
+		t.Fatalf("calls = %q", calls)
+	}
+}
+
 // Two processes on one database: the one that isn't running the agent sees
 // everything, and what it asks reaches the other.
 func TestTwoProcessesShareTheChat(t *testing.T) {

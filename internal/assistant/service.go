@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
 	"github.com/cmrigney/sbx-projects/internal/store"
 )
@@ -114,8 +115,13 @@ func fill(st State) State {
 	st.Limit = cmp.Or(st.Limit, DefaultLimit)
 	st.Chat = cmp.Or(st.Chat, 1)
 	st.Sandbox = SandboxName
-	if st.Models == nil {
-		st.Models = []Option{}
+	if len(st.Models) == 0 {
+		// The adapter knows these by the same names.
+		for _, m := range core.ClaudeModels {
+			if m.ID != "" {
+				st.Models = append(st.Models, Option{ID: m.ID, Label: m.Label})
+			}
+		}
 	}
 	return st
 }

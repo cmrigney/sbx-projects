@@ -231,10 +231,6 @@ func (c *chatView) nextModel() {
 	for _, m := range c.state.Models {
 		ids = append(ids, m.ID)
 	}
-	if len(ids) == 1 {
-		c.err = "Send a message first, then the models are known"
-		return
-	}
 	next := ids[(slices.Index(ids, c.state.Model)+1)%len(ids)]
 	c.note(c.src.Configure(&next, nil))
 }

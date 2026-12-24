@@ -372,8 +372,8 @@ func (l *link) open(ctx context.Context, fresh bool) error {
 	l.s.mu.Lock()
 	l.s.s.Session = l.session
 	for _, o := range res.Config {
-		if o.ID == "model" {
-			l.s.s.Models = o.models()
+		if ms := o.models(); o.ID == "model" && len(ms) > 0 {
+			l.s.s.Models = ms
 		}
 	}
 	l.s.unsaved = true

@@ -351,8 +351,8 @@ function Settings({ state, onChange }: { state: ChatState; onChange: (s: { model
     <div className="chat-strip chat-settings">
       <label>
         Model
-        <select value={state.model} onChange={(e) => onChange({ model: e.target.value })} disabled={!models.length}>
-          <option value="">{models.length ? "Default" : "Known after the first message"}</option>
+        <select value={state.model} onChange={(e) => onChange({ model: e.target.value })}>
+          <option value="">Default</option>
           {models.map((m) => (
             <option key={m.id} value={m.id}>{m.label}</option>
           ))}

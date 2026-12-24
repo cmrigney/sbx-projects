@@ -151,7 +151,7 @@ type State struct {
 	Title   string `json:"title,omitempty"`
 	Sandbox string `json:"sandbox"`
 	// Model is the one picked; empty is the agent's default. Models are the
-	// ones the agent offers, known once it has run.
+	// ones the agent offers; until it has run, Claude Code's usual ones.
 	Model  string   `json:"model"`
 	Models []Option `json:"models"`
 	// Limit is how many of its sandboxes may run at once.
