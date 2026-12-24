@@ -313,7 +313,10 @@ private struct ChatStep: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Group {
                 switch item.status {
-                case "running": ProgressView().controlSize(.mini)
+                case "running":
+                    // A spinner has no baseline to line up with the title, so
+                    // it goes where the checkmark will be.
+                    Image(systemName: "checkmark").hidden().overlay { ProgressView().controlSize(.mini) }
                 case "failed": Image(systemName: "xmark").foregroundStyle(Theme.fail)
                 default: Image(systemName: "checkmark").foregroundStyle(Theme.ready)
                 }
