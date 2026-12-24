@@ -21,7 +21,8 @@ import (
 const SandboxName = core.AssistantSandbox
 
 // Workload is the kit that is the sandbox itself, with Claude Code in it.
-// DefaultKits need one, which sbx's built-in claude agent isn't.
+// DefaultKits need one, and sbx accepts one named after its
+// built-in claude agent from 0.51.
 const Workload = "docker.io/sbx/claude:latest"
 
 // DefaultKits add the ACP adapter to the workload, and Playwright with

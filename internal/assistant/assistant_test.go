@@ -529,3 +529,14 @@ func TestFilesOfDroppedMessagesAreDeleted(t *testing.T) {
 		t.Fatalf("last = %+v", l)
 	}
 }
+
+func TestSaysWhenSbxIsTooOld(t *testing.T) {
+	t.Parallel()
+	old := createError(errors.New(`sbx create: error: agent "claude" is already registered (built-in agents cannot be overridden by a kit)`))
+	if !strings.Contains(old.Error(), "0.51 or later") {
+		t.Fatal(old)
+	}
+	if err := createError(errors.New("disk full")); !strings.Contains(err.Error(), "disk full") {
+		t.Fatal(err)
+	}
+}
