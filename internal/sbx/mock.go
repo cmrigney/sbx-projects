@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -128,6 +129,12 @@ func (m *Mock) Create(ctx context.Context, o CreateOptions) error {
 	if _, ok := m.sbxs[o.Name]; ok {
 		return fmt.Errorf("sbx run: sandbox %q already exists", o.Name)
 	}
+	// Docker's published kits only go on a workload kit.
+	if !strings.Contains(o.Agent, "/") && slices.ContainsFunc(o.Kits, func(k string) bool { return strings.HasPrefix(k, "docker.io/sbx/") }) {
+		return fmt.Errorf(`sbx create: no kit in the set defines the sandbox itself; a set of v3 kits needs exactly one with "kind: workload"`)
+	}
+	// sbx names a workload's agent after its repository.
+	agent, _, _ := strings.Cut(path.Base(o.Agent), ":")
 	now := time.Now()
 	var workspaces []string
 	branch := ""
@@ -135,7 +142,7 @@ func (m *Mock) Create(ctx context.Context, o CreateOptions) error {
 		workspaces, branch = []string{o.Path}, "main"
 	}
 	m.sbxs[o.Name] = &mockSandbox{
-		Sandbox: Sandbox{Name: o.Name, Agent: o.Agent, Status: "running", Workspaces: workspaces, CPUs: 4, MemoryMiB: 8192,
+		Sandbox: Sandbox{Name: o.Name, Agent: agent, Status: "running", Workspaces: workspaces, CPUs: 4, MemoryMiB: 8192,
 			CreatedAt: &now, LastUsedAt: &now, Detached: true},
 		clone: o.Clone, kits: o.Kits, mcps: o.MCPs, branch: branch, images: maps.Clone(m.Images),
 		script: demoScript(),

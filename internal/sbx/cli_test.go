@@ -35,11 +35,11 @@ func TestCreateWithoutAFolder(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"$*\" >> "+argv+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewCLI(bin).Create(context.Background(), CreateOptions{Name: "n", Agent: "claude", Kits: []string{"./a"}, MCPs: []string{"notion"}}); err != nil {
+	if err := NewCLI(bin).Create(context.Background(), CreateOptions{Name: "n", Agent: "docker.io/sbx/claude:latest", Kits: []string{"./a"}, MCPs: []string{"notion"}}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(argv)
-	want := "create --name n --kit ./a --static-mcp notion claude\nrun -d --name n\n"
+	want := "create --name n --kit ./a --static-mcp notion docker.io/sbx/claude:latest\nrun -d --name n\n"
 	if string(b) != want {
 		t.Fatalf("ran %q, want %q", b, want)
 	}

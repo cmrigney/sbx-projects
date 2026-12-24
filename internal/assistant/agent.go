@@ -293,7 +293,7 @@ func (s *Service) wake(ctx context.Context) (fresh bool, err error) {
 	switch {
 	case i < 0:
 		s.detail("Setting up the assistant's sandbox. The first time can take a few minutes")
-		if err := be.Create(ctx, sbx.CreateOptions{Name: SandboxName, Agent: "claude", Kits: s.o.Kits}); err != nil {
+		if err := be.Create(ctx, sbx.CreateOptions{Name: SandboxName, Agent: Workload, Kits: s.o.Kits}); err != nil {
 			return false, fmt.Errorf("Could not make the assistant's sandbox: %w", err)
 		}
 		return true, nil

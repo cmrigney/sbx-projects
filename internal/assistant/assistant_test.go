@@ -143,7 +143,7 @@ func TestFirstMessageMakesTheSandboxAndAnswers(t *testing.T) {
 		t.Fatalf("state = %+v", ev.State)
 	}
 	list, _ := r.mock.List(context.Background())
-	if len(list) != 1 || list[0].Name != SandboxName || len(list[0].Workspaces) != 0 {
+	if len(list) != 1 || list[0].Name != SandboxName || list[0].Agent != "claude" || len(list[0].Workspaces) != 0 {
 		t.Fatalf("sandboxes = %+v, want one with no host folder", list)
 	}
 	if k := r.mock.Kits(SandboxName); !slices.Equal(k, DefaultKits) {

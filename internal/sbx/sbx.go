@@ -131,7 +131,8 @@ func (s Sandbox) Workspace() string {
 }
 
 type CreateOptions struct {
-	Name  string
+	Name string
+	// Agent is a built-in agent, or a reference to a workload kit.
 	Agent string
 	// Path is the host folder the sandbox shares. Empty makes a sandbox
 	// with no host folder, whose files live only inside it.
