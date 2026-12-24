@@ -134,6 +134,14 @@ CREATE TABLE IF NOT EXISTS assistant_commands (
 	id   INTEGER PRIMARY KEY AUTOINCREMENT,
 	data TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS assistant_ports (
+	host_port    INTEGER PRIMARY KEY,
+	sandbox      TEXT NOT NULL,
+	sandbox_port INTEGER NOT NULL,
+	published    INTEGER NOT NULL,
+	granted      INTEGER NOT NULL,
+	at           INTEGER NOT NULL
+);
 `
 
 // columns were added after the first release. CREATE TABLE IF NOT EXISTS

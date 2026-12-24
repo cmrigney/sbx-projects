@@ -53,6 +53,7 @@ func (s *Service) Resume(rec *store.Sandbox) []Step {
 func (s *Service) Stop(name string) []Step {
 	be := s.Backend
 	return []Step{{Busy: "Stopping", Verb: "Stopping", Run: func(ctx context.Context) (string, error) {
+		s.revokePorts(ctx, func(g store.AssistantPort) bool { return g.Sandbox == name })
 		return "", be.Stop(ctx, name)
 	}}}
 }
@@ -62,6 +63,8 @@ func (s *Service) Stop(name string) []Step {
 func (s *Service) Remove(name string, running bool) []Step {
 	be, st := s.Backend, s.Store
 	return []Step{{Busy: "Removing", Verb: "Removing", Run: func(ctx context.Context) (string, error) {
+		ours := func(g store.AssistantPort) bool { return g.Sandbox == name }
+		s.revokePorts(ctx, ours)
 		if running {
 			if err := be.Stop(ctx, name); err != nil {
 				return "", err
@@ -70,6 +73,7 @@ func (s *Service) Remove(name string, running bool) []Step {
 		if err := be.Remove(ctx, name); err != nil {
 			return "", err
 		}
+		s.forgetPorts(ours)
 		warn(st.RemoveSandbox(name), "forget a removed sandbox", "sandbox", name)
 		return "", nil
 	}}}
@@ -87,13 +91,22 @@ func (s *Service) PublishPort(name string, p sbx.Port) []Step {
 	}}}
 }
 
-// UnpublishPort stops forwarding ports the sandbox has published.
+// UnpublishPort stops forwarding ports the sandbox has published, and takes
+// back the assistant's access to them.
 func (s *Service) UnpublishPort(name string, ports ...sbx.Port) []Step {
 	be := s.Backend
 	var steps []Step
 	for _, p := range ports {
 		steps = append(steps, Step{Busy: fmt.Sprintf("Unpublishing port %d", p.HostPort), Verb: "Unpublishing a port on", Run: func(ctx context.Context) (string, error) {
-			return "", be.UnpublishPort(ctx, name, p)
+			ours := func(g store.AssistantPort) bool {
+				return g.Sandbox == name && g.HostPort == p.HostPort && g.SandboxPort == p.SandboxPort && TCP(p)
+			}
+			s.revokePorts(ctx, ours)
+			if err := be.UnpublishPort(ctx, name, p); err != nil {
+				return "", err
+			}
+			s.forgetPorts(ours)
+			return "", nil
 		}})
 	}
 	return steps

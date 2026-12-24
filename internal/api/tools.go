@@ -2,12 +2,12 @@ package api
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -87,7 +87,7 @@ var toolList = func() []assistant.Tool {
 			Schema: object([]string{"sandboxes"}, map[string]any{"sandboxes": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1}})},
 		{Name: "open_port", Label: "Open a port", Description: "Makes a server running in a sandbox you started reachable from yours, and returns its URL. The server must listen on 0.0.0.0. A dev server may also need host.docker.internal among its allowed hosts.",
 			Schema: object([]string{"sandbox", "port"}, map[string]any{"sandbox": sandbox, "port": map[string]any{"type": "integer", "description": "The port in the sandbox"}})},
-		{Name: "close_port", Label: "Close a port", Description: "Undoes open_port.",
+		{Name: "close_port", Label: "Close a port", Description: "Undoes open_port. A port the user published stays published.",
 			Schema: object([]string{"sandbox", "port"}, map[string]any{"sandbox": sandbox, "port": map[string]any{"type": "integer", "description": "The port in the sandbox"}})},
 	}
 }()
@@ -552,15 +552,6 @@ func (t *Toolbox) remove(ctx context.Context, names []string, h assistant.Host) 
 		}
 		h.RemoveStarted(n)
 		removed = append(removed, n)
-		// Something else could listen on the port later.
-		for _, p := range v.Ports {
-			if p.HostIP != "127.0.0.1" {
-				continue
-			}
-			if err := t.s.Monitor.svc.Backend.DenyHostPort(ctx, assistant.SandboxName, p.HostPort); err != nil {
-				slog.Warn("assistant: close a removed sandbox's port", "port", p.HostPort, "err", err)
-			}
-		}
 	}
 	if len(failed) > 0 {
 		return "", fmt.Errorf("Removed %d of %d. Not removed: %s", len(removed), len(names), strings.Join(failed, "; "))
@@ -617,17 +608,23 @@ func (t *Toolbox) wait(ctx context.Context, names []string) (string, error) {
 // openPort publishes the port on this machine only, and lets the
 // assistant's sandbox, and no other, reach it.
 func (t *Toolbox) openPort(ctx context.Context, a toolArgs, h assistant.Host) (string, error) {
-	if _, ok := t.own(h)[a.Sandbox]; !ok {
+	v, ok := t.own(h)[a.Sandbox]
+	if !ok {
 		return "", errors.New("You can only open ports of sandboxes you started")
 	}
 	h.Card(a.Sandbox)
-	be := t.s.Monitor.svc.Backend
+	if !v.Running {
+		return "", fmt.Errorf("%s is stopped, so nothing listens there", a.Sandbox)
+	}
+	svc := t.s.Monitor.svc
 	reach := func(host int) string {
 		return fmt.Sprintf(`{"url":"http://host.docker.internal:%d"}`, host)
 	}
-	for _, p := range t.views()[a.Sandbox].Ports {
-		if p.SandboxPort == a.Port && (p.Protocol == "" || strings.HasPrefix(p.Protocol, "tcp")) {
-			if err := be.AllowHostPort(ctx, assistant.SandboxName, p.HostPort); err != nil {
+	for _, p := range v.Ports {
+		// What it is allowed to reach is localhost, where a port published
+		// on another address could be something else.
+		if p.SandboxPort == a.Port && core.TCP(p.port()) && onLocalhost(p.HostIP) {
+			if err := svc.GrantPort(ctx, a.Sandbox, p.port(), false); err != nil {
 				return "", err
 			}
 			return reach(p.HostPort), nil
@@ -638,32 +635,66 @@ func (t *Toolbox) openPort(ctx context.Context, a toolArgs, h assistant.Host) (s
 	if err != nil {
 		return "", err
 	}
-	host := l.Addr().(*net.TCPAddr).Port
+	p := PortView{HostIP: "127.0.0.1", HostPort: l.Addr().(*net.TCPAddr).Port, SandboxPort: a.Port}
 	l.Close()
-	if err := t.settle(ctx, "POST", a.Sandbox, "/ports", PortView{HostIP: "127.0.0.1", HostPort: host, SandboxPort: a.Port}); err != nil {
+	if err := t.settle(ctx, "POST", a.Sandbox, "/ports", p); err != nil {
 		return "", err
 	}
-	if err := be.AllowHostPort(ctx, assistant.SandboxName, host); err != nil {
+	if err := svc.GrantPort(ctx, a.Sandbox, p.port(), true); err != nil {
 		return "", err
 	}
-	return reach(host), nil
+	return reach(p.HostPort), nil
 }
 
+// onLocalhost says whether a port published on ip is reached at localhost.
+func onLocalhost(ip string) bool {
+	p := net.ParseIP(ip)
+	return ip == "" || p != nil && (p.IsLoopback() || p.IsUnspecified())
+}
+
+// closePort undoes openPort: a port the user published stays published, and
+// only the assistant's access to it ends.
 func (t *Toolbox) closePort(ctx context.Context, a toolArgs, h assistant.Host) (string, error) {
-	if _, ok := t.own(h)[a.Sandbox]; !ok {
+	v, ok := t.own(h)[a.Sandbox]
+	if !ok {
 		return "", errors.New("You can only close ports of sandboxes you started")
 	}
-	for _, p := range t.views()[a.Sandbox].Ports {
-		// Only what openPort published: a port the user published stays.
-		if p.SandboxPort != a.Port || p.HostIP != "127.0.0.1" {
+	svc := t.s.Monitor.svc
+	grants, err := svc.Store.AssistantPorts()
+	if err != nil {
+		return "", err
+	}
+	out := ""
+	for _, g := range grants {
+		if g.Sandbox != a.Sandbox || g.SandboxPort != a.Port {
 			continue
 		}
-		if err := t.s.Monitor.svc.Backend.DenyHostPort(ctx, assistant.SandboxName, p.HostPort); err != nil {
+		if err := svc.RevokePort(ctx, g); err != nil {
 			return "", err
 		}
-		return `{"ok":true}`, t.settle(ctx, "POST", a.Sandbox, "/ports/unpublish", p)
+		i := slices.IndexFunc(v.Ports, func(p PortView) bool {
+			return p.HostPort == g.HostPort && p.SandboxPort == g.SandboxPort && core.TCP(p.port())
+		})
+		switch {
+		case i >= 0 && g.Published:
+			if err := t.settle(ctx, "POST", a.Sandbox, "/ports/unpublish", v.Ports[i]); err != nil {
+				return "", err
+			}
+			out = cmp.Or(out, `{"ok":true}`)
+			continue
+		case i >= 0:
+			out = `{"ok":true,"note":"The user published this port, so it is still published. You can't reach it anymore."}`
+		default:
+			out = cmp.Or(out, `{"ok":true}`)
+		}
+		if err := svc.Store.RemoveAssistantPort(g); err != nil {
+			return "", err
+		}
 	}
-	return "", fmt.Errorf("%s has no port %d open", a.Sandbox, a.Port)
+	if out == "" {
+		return "", fmt.Errorf("You have no port %d of %s open", a.Port, a.Sandbox)
+	}
+	return out, nil
 }
 
 // settle runs an action on a sandbox and waits for how it ends.

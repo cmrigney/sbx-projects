@@ -13,10 +13,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/cmrigney/sbx-projects/internal/core"
 )
 
 // SandboxName is the sandbox the assistant lives in.
-const SandboxName = "sbx-assistant"
+const SandboxName = core.AssistantSandbox
 
 // DefaultKits add the ACP adapter to the claude agent, and Playwright with
 // headless Chromium for looking at what other sandboxes serve.

@@ -71,7 +71,7 @@ It shows each step it takes, with a card for every sandbox it touches; choose th
 
 - See projects and sandboxes, and read agents' replies and diffs.
 - Create projects, start sandboxes (each on its own clone and branch), message agents and wait for them. It can give an agent files from its own sandbox with a task or a message.
-- Open a port of a sandbox **it started**, so it can reach that sandbox's dev server. The port is published on `127.0.0.1` only, and only the assistant's sandbox is allowed to reach it.
+- Open a port of a sandbox **it started**, so it can reach that sandbox's dev server. The port is published on `127.0.0.1` only, and only the assistant's sandbox is allowed to reach it. That access ends when the port is unpublished or the sandbox stops or is removed; if you do that with `sbx` itself, it ends the next time sbx-projects lists your sandboxes. A port you published yourself stays published when the assistant is done with it.
 - Look at pages with [Playwright](https://hub.docker.com/r/sbx/playwright) and headless Chromium, which are installed in its sandbox, and show you the screenshots.
 - Copy files, such as an agent's screenshots, from any running sandbox into its own, up to 20 MB each, to look at them or show you.
 - Open a draft pull request, after you confirm.

@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"time"
 )
 
 // The assistant's conversation is kept as JSON the assistant package reads
@@ -149,4 +150,61 @@ func (s *Store) TakeAssistantCommands() ([]AssistantCommand, error) {
 		return nil, err
 	}
 	return out, tx.Commit()
+}
+
+// AssistantPort is a port on the host that the assistant's sandbox was
+// allowed to reach, for the sandbox port it forwards to.
+type AssistantPort struct {
+	HostPort    int
+	Sandbox     string
+	SandboxPort int
+	// Published is set when the port was published for the assistant, and
+	// not by the user.
+	Published bool
+	// Granted is set until the access has been taken back.
+	Granted bool
+	// At is when it was last allowed. Changes to a port allowed again since
+	// it was read do nothing.
+	At time.Time
+}
+
+// SaveAssistantPort records a port before the assistant is allowed to reach
+// it. One published for the assistant stays so.
+func (s *Store) SaveAssistantPort(p AssistantPort) error {
+	_, err := s.db.Exec(`INSERT INTO assistant_ports (host_port, sandbox, sandbox_port, published, granted, at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(host_port) DO UPDATE SET
+			published = excluded.published OR (published AND sandbox = excluded.sandbox AND sandbox_port = excluded.sandbox_port),
+			sandbox = excluded.sandbox, sandbox_port = excluded.sandbox_port, granted = excluded.granted, at = MAX(excluded.at, at + 1)`,
+		p.HostPort, p.Sandbox, p.SandboxPort, p.Published, p.Granted, time.Now().UnixNano())
+	return err
+}
+
+func (s *Store) AssistantPorts() ([]AssistantPort, error) {
+	rows, err := s.db.Query(`SELECT host_port, sandbox, sandbox_port, published, granted, at FROM assistant_ports ORDER BY host_port`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AssistantPort
+	for rows.Next() {
+		var p AssistantPort
+		var at int64
+		if err := rows.Scan(&p.HostPort, &p.Sandbox, &p.SandboxPort, &p.Published, &p.Granted, &at); err != nil {
+			return nil, err
+		}
+		p.At = time.Unix(0, at)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// RevokeAssistantPort records that the access was taken back.
+func (s *Store) RevokeAssistantPort(p AssistantPort) error {
+	_, err := s.db.Exec(`UPDATE assistant_ports SET granted = 0 WHERE host_port = ? AND at = ?`, p.HostPort, p.At.UnixNano())
+	return err
+}
+
+func (s *Store) RemoveAssistantPort(p AssistantPort) error {
+	_, err := s.db.Exec(`DELETE FROM assistant_ports WHERE host_port = ? AND at = ?`, p.HostPort, p.At.UnixNano())
+	return err
 }

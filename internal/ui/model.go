@@ -201,8 +201,9 @@ func (m *Model) cur() *store.Project {
 
 type (
 	listMsg struct {
-		sbxs []sbx.Sandbox
-		err  error
+		sbxs  []sbx.Sandbox
+		asked time.Time
+		err   error
 		// poll is set on the polling chain's own listings. Only those
 		// schedule the next tick, so a one-off refresh never starts a
 		// second chain.
@@ -262,8 +263,9 @@ func (m *Model) list(poll bool) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
+		asked := time.Now()
 		s, err := be.List(ctx)
-		return listMsg{s, err, poll}
+		return listMsg{s, asked, err, poll}
 	}
 }
 
@@ -431,7 +433,12 @@ func (m *Model) onList(msg listMsg) tea.Cmd {
 	}
 	m.fixSel()
 
-	var cmds []tea.Cmd
+	cmds := []tea.Cmd{func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		m.svc.SweepPorts(ctx, msg.sbxs, msg.asked)
+		return nil
+	}}
 	now := time.Now()
 	for name, rec := range m.recs {
 		s, ok := m.live[name]
