@@ -95,9 +95,11 @@ class App {
   void sandboxAction(const char *verb);
   void deleteSandbox();
 
+  // Attaches to a sandbox, or to the assistant's chat when name is null.
   void attach(const char *name, bool shell);
   void pumpTerminal();
   void detach();
+  void leaveTerminal();
   void terminalClosed();
   void wheel(bool up, int notches);
   void drawTerminalBar();
@@ -185,7 +187,7 @@ class App {
   char newKit_[64] = "";
 
   char termName_[sizeof(SandboxInfo::name)] = "";
-  bool termShell_ = false, termOpen_ = false;
+  bool termShell_ = false, termOpen_ = false, termAssistant_ = false;
   bool canReattach_ = true;
   char closedText_[128] = "";
   int scrollDepth_ = 0;

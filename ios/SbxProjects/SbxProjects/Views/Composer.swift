@@ -15,6 +15,30 @@ struct Composer: View {
 
     @Environment(AppModel.self) private var app
     @State private var text = ""
+
+    var body: some View {
+        MessageBox(text: $text, placeholder: placeholder ?? "Message \(sandbox.agentLabel)", focused: focused, blocked: sandbox.busy) { message, files in
+            guard await app.send(message, files: files, to: sandbox.name) else { return false }
+            onSent()
+            return true
+        }
+    }
+}
+
+/// Where a message is typed, and photos and files are attached to it. What
+/// is in it stays when sending fails.
+struct MessageBox: View {
+    @Binding var text: String
+    let placeholder: String
+    var focused: FocusState<Bool>.Binding
+    /// Keeps the message from being sent for now.
+    var blocked = false
+    /// Given while there is something to stop, which the button does when
+    /// there is nothing to send.
+    var stop: (() -> Void)?
+    /// Sends the message, and says whether that worked.
+    let onSend: (String, [Attachment]) async -> Bool
+
     @State private var files: [Attachment] = []
     @State private var sending = false
     @State private var loading = false
@@ -24,7 +48,9 @@ struct Composer: View {
     @State private var attachError: String?
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { (!trimmed.isEmpty || !files.isEmpty) && !sending && !loading && !sandbox.busy }
+    private var empty: Bool { trimmed.isEmpty && files.isEmpty && !loading }
+    private var canSend: Bool { !empty && !sending && !loading && !blocked }
+    private var stops: Bool { stop != nil && empty && !sending }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -34,24 +60,27 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 attachMenu
-                TextField(placeholder ?? "Message \(sandbox.agentLabel)", text: $text, axis: .vertical)
+                TextField(placeholder, text: $text, axis: .vertical)
                     .lineLimit(1...6)
                     .focused(focused)
                     .padding(.vertical, 8)
-                Button(action: send) {
+                let ready = canSend || stops
+                Button {
+                    if stops { stop?() } else { send() }
+                } label: {
                     Group {
                         if sending {
                             ProgressView().controlSize(.small).tint(Theme.accentInk)
                         } else {
-                            Image(systemName: "arrow.up").font(.body.weight(.bold))
+                            Image(systemName: stops ? "stop.fill" : "arrow.up").font(.body.weight(.bold))
                         }
                     }
                     .frame(width: 34, height: 34)
-                    .foregroundStyle(canSend || sending ? Theme.accentInk : Theme.dim)
-                    .background(canSend || sending ? Theme.accentFill : Theme.panel2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .foregroundStyle(ready || sending ? Theme.accentInk : Theme.dim)
+                    .background(ready || sending ? Theme.accentFill : Theme.panel2, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                .disabled(!canSend)
-                .accessibilityLabel("Send")
+                .disabled(!ready)
+                .accessibilityLabel(stops ? "Stop" : "Send")
             }
             .padding(.leading, 6)
             .padding(.trailing, 5)
@@ -226,10 +255,9 @@ struct Composer: View {
         let sent = files
         sending = true
         Task {
-            if await app.send(message, files: sent, to: sandbox.name) {
+            if await onSend(message, sent) {
                 text = ""
                 files = []
-                onSent()
             }
             sending = false
         }

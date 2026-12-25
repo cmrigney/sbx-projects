@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,9 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/cmrigney/sbx-projects/internal/agent"
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
+	"github.com/cmrigney/sbx-projects/internal/sbx"
 )
 
 // TerminalProtocol is the WebSocket subprotocol of the terminal. Browsers
@@ -66,6 +69,131 @@ func terminalToken(r *http.Request) string {
 // first. Closing the socket detaches; the agent keeps running. With
 // ?shell=1 it opens a shell in the sandbox instead, as $ does.
 func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	shell := r.URL.Query().Get("shell") == "1"
+	verb, argv, ended := "attach", agent.AttachArgv(), "Detached"
+	if shell {
+		verb, argv, ended = "open a shell", agent.ShellArgv(), "The shell exited"
+	}
+	s.serveTerminal(w, r, verb, ended, func(ctx context.Context, cols, rows int, say func(string)) (*session, error) {
+		if err := s.prepareAttach(name, !shell, say); err != nil {
+			return nil, err
+		}
+		return s.command(name, argv, shell, cols, rows)
+	})
+}
+
+// chatTerminal is the assistant's chat drawn as a terminal, for clients
+// with no chat of their own such as the Wio. With ?shell=1 it opens a shell
+// in the assistant's sandbox instead, to sign in to its agent.
+func (s *Server) chatTerminal(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("shell") == "1" {
+		s.serveTerminal(w, r, "open a shell", "The shell exited", func(ctx context.Context, cols, rows int, say func(string)) (*session, error) {
+			be := s.Monitor.svc.Backend
+			list, err := be.List(ctx)
+			if err != nil {
+				return nil, err
+			}
+			i := slices.IndexFunc(list, func(b sbx.Sandbox) bool { return b.Name == assistant.SandboxName })
+			if i < 0 {
+				return nil, fail(http.StatusNotFound, "The assistant has no sandbox yet. Send it a message first.")
+			}
+			if !list[i].Running() {
+				say("Starting the sandbox…")
+				if err := be.Start(ctx, assistant.SandboxName); err != nil {
+					return nil, err
+				}
+			}
+			return s.command(assistant.SandboxName, agent.ShellArgv(), true, cols, rows)
+		})
+		return
+	}
+	s.serveTerminal(w, r, "open the assistant", "Closed the assistant", func(ctx context.Context, cols, rows int, say func(string)) (*session, error) {
+		if s.Chat == nil || s.ChatProgram == nil {
+			return nil, fail(http.StatusNotFound, "This server has no assistant")
+		}
+		return s.chatSession(cols, rows)
+	})
+}
+
+// session is what a terminal shows.
+type session struct {
+	pty    *os.File
+	resize func(cols, rows int)
+	// exited gets how the session ended.
+	exited chan error
+	// stop ends the session and waits it out.
+	stop func()
+}
+
+// command runs argv in a sandbox. A shell's status is that of its last
+// command, so it isn't reported.
+func (s *Server) command(name string, argv []string, shell bool, cols, rows int) (*session, error) {
+	cmd := s.Monitor.svc.Backend.Interactive(name, argv...)
+	// xterm.js draws 24-bit colour, which AttachArgv asks tmux for when it
+	// sees this.
+	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
+	ptmx, err := pty.StartWithSize(cmd, winsize(cols, rows))
+	if err != nil {
+		return nil, err
+	}
+	waited, exited := make(chan error, 1), make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		waited <- err
+		var ee *exec.ExitError
+		if shell && errors.As(err, &ee) {
+			err = nil
+		}
+		exited <- err
+	}()
+	return &session{pty: ptmx, exited: exited,
+		resize: func(cols, rows int) { _ = pty.Setsize(ptmx, winsize(cols, rows)) },
+		stop:   func() { stopAttach(cmd, ptmx, waited) }}, nil
+}
+
+// chatSession runs the chat program in this process, on a terminal of its
+// own.
+func (s *Server) chatSession(cols, rows int) (*session, error) {
+	ptmx, tty, err := pty.Open()
+	if err != nil {
+		return nil, err
+	}
+	size := winsize(cols, rows)
+	_ = pty.Setsize(ptmx, size)
+	p := s.ChatProgram(tty, int(size.Cols), int(size.Rows))
+	exited, done := make(chan error, 1), make(chan struct{})
+	go func() {
+		err := p.Run()
+		// The reader sees the end once the program's side is closed.
+		tty.Close()
+		exited <- err
+		close(done)
+	}()
+	return &session{pty: ptmx, exited: exited,
+		resize: func(cols, rows int) {
+			size := winsize(cols, rows)
+			_ = pty.Setsize(ptmx, size)
+			p.Resize(int(size.Cols), int(size.Rows))
+		},
+		stop: func() {
+			p.Quit()
+			// Closing first lets go of a program blocked on writing.
+			ptmx.Close()
+			<-done
+		}}, nil
+}
+
+// Program is a terminal program that runs in this process.
+type Program interface {
+	Run() error
+	Resize(cols, rows int)
+	Quit()
+}
+
+// serveTerminal connects a WebSocket to the session open returns.
+func (s *Server) serveTerminal(w http.ResponseWriter, r *http.Request, verb, ended string,
+	open func(ctx context.Context, cols, rows int, say func(string)) (*session, error)) {
 	dev, ok := s.Devices.Authenticate(terminalToken(r))
 	if !ok {
 		writeErr(w, fail(http.StatusUnauthorized, "This device isn't paired with %s. Pair it again with sbx-projects api --pair.", s.Name))
@@ -85,14 +213,11 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	name := r.PathValue("name")
-	shell := r.URL.Query().Get("shell") == "1"
-	verb, argv := "attach", agent.AttachArgv()
-	if shell {
-		verb, argv = "open a shell", agent.ShellArgv()
-	}
 	say := func(text string) { _ = c.Write(ctx, websocket.MessageBinary, []byte("\x1b[2m"+text+"\x1b[0m\r\n")) }
-	if err := s.prepareAttach(name, !shell, say); err != nil {
+	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
+	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
+	sess, err := open(ctx, cols, rows, say)
+	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) {
 			c.Close(closeUnavailable, closeReason(ae.msg))
@@ -101,21 +226,8 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-
-	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
-	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
-	cmd := s.Monitor.svc.Backend.Interactive(name, argv...)
-	// xterm.js draws 24-bit colour, which AttachArgv asks tmux for when it
-	// sees this.
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor")
-	ptmx, err := pty.StartWithSize(cmd, winsize(cols, rows))
-	if err != nil {
-		c.Close(closeUnavailable, closeReason("Could not "+verb+": "+err.Error()))
-		return
-	}
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
-	defer stopAttach(cmd, ptmx, exited)
+	ptmx := sess.pty
+	defer sess.stop()
 
 	// The terminal's output.
 	outDone := make(chan struct{})
@@ -158,7 +270,7 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 			}
 			switch msg.Type {
 			case "resize":
-				_ = pty.Setsize(ptmx, winsize(msg.Cols, msg.Rows))
+				sess.resize(msg.Cols, msg.Rows)
 			case "reply-copy", "reply-review":
 				s.replyAction(ctx, c, r, msg.Type)
 			default:
@@ -191,17 +303,8 @@ func (s *Server) terminal(w http.ResponseWriter, r *http.Request) {
 			// tmux exits when the client detaches with Ctrl+B d or the
 			// session ends, and a shell when it's exited; let the last
 			// output reach the socket first.
-			err := <-exited
-			exited <- err
-			reason := "Detached"
-			if shell {
-				reason = "The shell exited"
-			}
-			var ee *exec.ExitError
-			if shell && errors.As(err, &ee) {
-				// A shell's status is that of its last command.
-				err = nil
-			}
+			err := <-sess.exited
+			reason := ended
 			if err != nil {
 				reason = "The session ended: " + err.Error()
 			}

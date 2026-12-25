@@ -3,18 +3,25 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/cmrigney/sbx-projects/internal/api"
 	"github.com/cmrigney/sbx-projects/internal/applog"
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
 	"github.com/cmrigney/sbx-projects/internal/store"
@@ -75,12 +82,62 @@ func run(dbPath, sbxBin string, demo bool, logPath string) error {
 	if logPath != "" {
 		logs = applog.Recent
 	}
-	m, err := ui.New(ui.Options{Backend: be, Store: st, Mock: demo, StartPath: start, HostCPUs: runtime.NumCPU(), HostMemMiB: hostMemMiB(), LogPath: logPath, Logs: logs})
+	// The assistant's tools are the API's, served to no one else here.
+	ctx, cancel := context.WithCancel(context.Background())
+	mon, err := api.NewMonitor(&core.Service{Backend: be, Store: st, Demo: demo})
+	if err != nil {
+		cancel()
+		return err
+	}
+	tools := newLazyTools(ctx, mon)
+	chat, err := newAssistant(st, be, tools, dbPath, demo, true)
+	if err != nil {
+		cancel()
+		return err
+	}
+	done := make(chan struct{})
+	go func() { chat.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	m, err := ui.New(ui.Options{Backend: be, Chat: chat, Store: st, Mock: demo, StartPath: start, HostCPUs: runtime.NumCPU(), HostMemMiB: hostMemMiB(), LogPath: logPath, Logs: logs})
 	if err != nil {
 		return err
 	}
 	_, err = tea.NewProgram(m).Run()
 	return err
+}
+
+// newAssistant sets up the chat that the TUI and the API share through the
+// database. guest is set in the TUI, which leaves running it to an API
+// server when there is one.
+func newAssistant(st *store.Store, be sbx.Backend, tools assistant.Toolbox, dbPath string, demo, guest bool) (*assistant.Service, error) {
+	o := assistant.Options{Store: st, Backend: be, Tools: tools}
+	if !demo {
+		o.LockPath = filepath.Join(filepath.Dir(dbPath), "assistant.lock")
+		if guest {
+			o.Patience, o.IdleAfter = 1500*time.Millisecond, time.Minute
+		}
+	}
+	return assistant.New(o)
+}
+
+// lazyTools starts watching sandboxes for the assistant once it first uses
+// a tool, as the TUI already watches them for itself.
+type lazyTools struct {
+	assistant.Toolbox
+	start func()
+}
+
+func newLazyTools(ctx context.Context, mon *api.Monitor) *lazyTools {
+	return &lazyTools{api.NewToolbox(&api.Server{Monitor: mon}), sync.OnceFunc(func() {
+		mon.List(ctx)
+		go mon.Run(ctx)
+	})}
+}
+
+func (t *lazyTools) Call(ctx context.Context, name string, args json.RawMessage, h assistant.Host) (string, error) {
+	t.start()
+	return t.Toolbox.Call(ctx, name, args, h)
 }
 
 // openBackend opens the store and sbx, or demo data in memory.

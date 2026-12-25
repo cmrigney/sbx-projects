@@ -182,6 +182,64 @@ export interface ServerEvent {
   message?: string;
 }
 
+/** One entry of the chat with the assistant. */
+export interface ChatItem {
+  id: number;
+  kind: "user" | "text" | "tool" | "ask" | "image" | "notice" | "error";
+  at: number;
+  /** Markdown, in the assistant's own words. An image's caption. */
+  text?: string;
+  /** What a tool is doing. */
+  title?: string;
+  status?: "running" | "done" | "failed";
+  /** A sandbox the tool started or worked with. */
+  sandbox?: string;
+  /** A picture the Mac keeps with the chat, read with Client.chatImage. */
+  image?: ChatImage;
+  /** What the user attached to a message. One with an image can be shown. */
+  files?: { name: string; image?: ChatImage }[];
+  options?: ChatOption[];
+  /** The label of the option picked. An ask without one is open. */
+  answer?: string;
+  /** Signing in to the assistant's agent fixes this error. */
+  signIn?: boolean;
+}
+
+export interface ChatImage {
+  id: number;
+  width: number;
+  height: number;
+}
+
+export interface ChatOption {
+  id: string;
+  label: string;
+}
+
+export interface ChatState {
+  /** Changes with each new conversation. */
+  chat: number;
+  status: "idle" | "starting" | "working" | "waiting";
+  detail?: string;
+  title?: string;
+  sandbox: string;
+  /** Empty for the agent's default. */
+  model: string;
+  models: ChatOption[] | null;
+  /** How many of the sandboxes it started may run at once. */
+  limit: number;
+}
+
+/** A snapshot has every item; a change has only those that changed. */
+export interface ChatEvent {
+  type: "snapshot" | "change";
+  state: ChatState;
+  items: ChatItem[] | null;
+}
+
+/** The API's MaxLimit. */
+export const maxChatLimit = 20;
+
 const terminalProtocol = "sbxp-terminal";
 
 /** Close codes the terminal ends with; their reasons are written for people. */
@@ -258,10 +316,13 @@ export class Client {
    * the image comes back as a Blob to show through an object URL. A 404
    * means the file isn't in the sandbox anymore.
    */
-  async image(name: string, path: string, signal?: AbortSignal): Promise<Blob> {
+  image = (name: string, path: string, signal?: AbortSignal) => this.blob(`/v1/sandboxes/${enc(name)}/image?path=${enc(path)}`, signal);
+  /** Reads a picture shown in the chat with the assistant. A 404 means it isn't kept anymore. */
+  chatImage = (id: number, signal?: AbortSignal) => this.blob(`/v1/assistant/images/${id}`, signal);
+  private async blob(path: string, signal?: AbortSignal): Promise<Blob> {
     let res: Response;
     try {
-      res = await fetch(`/v1/sandboxes/${enc(name)}/image?path=${enc(path)}`, { headers: { Authorization: `Bearer ${this.token}` }, signal });
+      res = await fetch(path, { headers: { Authorization: `Bearer ${this.token}` }, signal });
     } catch (e) {
       if (signal?.aborted) throw e;
       throw new APIError("Can't reach the Mac. Check that sbx-projects api is running.", 0);
@@ -298,11 +359,12 @@ export class Client {
    * Opens the agent's terminal, or with shell a shell in the sandbox.
    * Browsers can't send headers on a WebSocket, so the token goes as a
    * second subprotocol. Output arrives as binary frames; send keystrokes as
-   * binary frames and resizes as JSON text.
+   * binary frames and resizes as JSON text. Without a name, the terminal is
+   * the assistant's.
    */
-  terminal(name: string, cols: number, rows: number, shell = false): WebSocket {
+  terminal(name: string | null, cols: number, rows: number, shell = false): WebSocket {
     const scheme = location.protocol === "https:" ? "wss" : "ws";
-    let url = `${scheme}://${location.host}/v1/sandboxes/${enc(name)}/terminal?cols=${cols}&rows=${rows}`;
+    let url = `${scheme}://${location.host}/v1/${name === null ? "assistant" : `sandboxes/${enc(name)}`}/terminal?cols=${cols}&rows=${rows}`;
     if (shell) url += "&shell=1";
     const ws = new WebSocket(url, [terminalProtocol, `bearer.${this.token}`]);
     ws.binaryType = "arraybuffer";
@@ -313,10 +375,32 @@ export class Client {
    * Reads the event stream until it ends. EventSource can't send the token,
    * so this reads the response body; each event is one "data:" line.
    */
-  async events(onEvent: (e: ServerEvent) => void, signal: AbortSignal): Promise<void> {
+  events(onEvent: (e: ServerEvent) => void, signal: AbortSignal): Promise<void> {
+    return this.stream("/v1/events", onEvent, signal);
+  }
+
+  chatEvents(onEvent: (e: ChatEvent) => void, signal: AbortSignal): Promise<void> {
+    return this.stream("/v1/assistant/events", onEvent, signal);
+  }
+
+  /** Sends a message, with what is open here so "this sandbox" means something. */
+  chatSend = (text: string, viewing: { sandbox?: string } = {}, files: File[] = []) => {
+    if (files.length === 0) return this.call<unknown>("POST", "/v1/assistant/messages", { text, ...viewing });
+    const form = new FormData();
+    form.append("text", text);
+    if (viewing.sandbox) form.append("sandbox", viewing.sandbox);
+    for (const f of files) form.append("file", f, f.name);
+    return this.call<unknown>("POST", "/v1/assistant/messages", form);
+  };
+  chatCancel = () => this.call<unknown>("POST", "/v1/assistant/cancel");
+  chatNew = () => this.call<unknown>("POST", "/v1/assistant/new");
+  chatAnswer = (item: number, option: string) => this.call<unknown>("POST", "/v1/assistant/answer", { item, option });
+  chatSettings = (s: { model?: string; limit?: number }) => this.call<unknown>("POST", "/v1/assistant/settings", s);
+
+  private async stream<T>(path: string, onEvent: (e: T) => void, signal: AbortSignal): Promise<void> {
     let res: Response;
     try {
-      res = await fetch("/v1/events", { headers: { Authorization: `Bearer ${this.token}` }, signal });
+      res = await fetch(path, { headers: { Authorization: `Bearer ${this.token}` }, signal });
     } catch (e) {
       if (signal.aborted) throw e;
       throw new APIError("Can't reach the Mac. Check that sbx-projects api is running.", 0);

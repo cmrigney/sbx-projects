@@ -410,6 +410,22 @@ func TestRemovingARunningSandboxStopsItFirst(t *testing.T) {
 	}
 }
 
+func TestStoppingSaysWhatIsKept(t *testing.T) {
+	for clone, want := range map[bool]string{
+		true:  "Stopped claude-a. Its clone and branch are kept.",
+		false: "Stopped claude-a. The changes in your project folder stay.",
+	} {
+		m, _ := newTestModel(t)
+		drain(m, m.listCmd())
+		m.selectName("claude-a")
+		m.recs["claude-a"].Clone = clone
+		drain(m, m.stop())
+		if m.msg != want {
+			t.Fatalf("clone %v: said %q, want %q", clone, m.msg, want)
+		}
+	}
+}
+
 func plainLines(ls []Line) []string {
 	var out []string
 	for _, l := range ls {

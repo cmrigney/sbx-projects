@@ -82,6 +82,8 @@ struct SandboxDetailView: View {
             .padding(.bottom, 24)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Inside the inset, so it floats above the message box.
+        .assistantButton(viewing: s.name)
         .safeAreaInset(edge: .bottom) { Composer(sandbox: s, focused: $composing) }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {

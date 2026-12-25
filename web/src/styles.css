@@ -2444,6 +2444,11 @@ section:first-child > .diff-file {
   font-size: 14px;
 }
 
+.lightbox header strong {
+  flex: 1;
+  min-width: 0;
+}
+
 .lightbox header .ghost {
   color: #e6eef2;
   text-decoration: none;
@@ -2467,4 +2472,393 @@ section:first-child > .diff-file {
   width: 100%;
   object-fit: contain;
   padding: 0 16px max(16px, env(safe-area-inset-bottom));
+}
+
+/* The assistant */
+
+.chat-button {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  z-index: 30;
+  width: 54px;
+  height: 54px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--accent-ink);
+  background: var(--accent-bg);
+  box-shadow: var(--shadow);
+}
+
+/* A sandbox's own message box is at the bottom of a phone's screen. */
+.shell.has-detail .chat-button {
+  bottom: calc(84px + env(safe-area-inset-bottom));
+}
+
+.chat-dot {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--bg);
+  background: var(--s-work);
+}
+.chat-dot.ask {
+  background: var(--s-needs);
+}
+.chat-dot.busy {
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.chat {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 40;
+  width: min(420px, calc(100vw - 36px));
+  height: min(680px, calc(100dvh - 36px));
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.chat.chat-full {
+  inset: 0;
+  width: auto;
+  height: 100dvh;
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top);
+}
+
+.chat-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 8px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.chat-bar strong {
+  flex: 1;
+  min-width: 0;
+  font: 600 16px/1.3 var(--display);
+}
+.chat-bar .icon-btn {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+.chat-bar .icon-btn[aria-expanded="true"] {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.chat-mark {
+  color: var(--accent);
+  display: grid;
+  margin-right: 4px;
+}
+
+.chat-strip {
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 14px;
+}
+.chat-strip p {
+  margin: 0 0 10px;
+}
+.chat-settings {
+  display: grid;
+  gap: 10px;
+}
+.chat-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chat-settings select {
+  max-width: 55%;
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+.chat-body {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.chat-body > * {
+  flex: none;
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.chat-empty {
+  margin: auto 0;
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+}
+.chat-empty h3,
+.chat-empty p {
+  margin: 0;
+}
+.chat-empty h3 {
+  color: var(--text);
+  font: 600 20px/1.3 var(--display);
+}
+.chat-empty button {
+  text-align: left;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.chat-body > .chat-user {
+  align-self: flex-end;
+  max-width: 85%;
+  white-space: pre-wrap;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--accent-tint);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.chat-body > .chat-text {
+  padding: 0;
+}
+.chat-text > :first-child {
+  margin-top: 0;
+}
+.chat-text > :last-child {
+  margin-bottom: 0;
+}
+
+.chat-body > .chat-files {
+  align-self: flex-end;
+  max-width: 85%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.chat-files figure {
+  width: 96px;
+  margin: 0;
+}
+.chat-files .chat-image img {
+  object-fit: cover;
+}
+/* The name is on the full-size view; here it would only crowd the picture. */
+.chat-files figcaption {
+  display: none;
+}
+.chat-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font: 13px/1.3 var(--mono);
+}
+
+.chat-images {
+  display: grid;
+  gap: 10px;
+}
+.chat-images.several {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.chat-images figure {
+  margin: 0;
+  min-width: 0;
+}
+.chat-image {
+  display: grid;
+  place-items: center;
+  min-height: 60px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.chat-image button {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.chat-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.chat-image .chat-image-note {
+  padding: 10px;
+  color: var(--dim);
+  font: inherit;
+  font-size: 14px;
+  text-align: center;
+  cursor: default;
+}
+.chat-image button.chat-image-note {
+  cursor: pointer;
+}
+.chat-images figcaption {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.chat-steps {
+  display: grid;
+  gap: 6px;
+}
+.chat-step {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 14px;
+  color: var(--muted);
+}
+.chat-step .spinner {
+  align-self: center;
+}
+.chat-step-mark {
+  width: 12px;
+  color: var(--s-ready);
+}
+.chat-step.failed .chat-step-mark {
+  color: var(--s-fail);
+}
+.chat-step small {
+  display: block;
+  color: var(--dim);
+}
+.chat-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+.chat-card.gone {
+  color: var(--dim);
+  font-size: 14px;
+}
+.chat-card > span:last-child {
+  min-width: 0;
+  display: grid;
+}
+.chat-card strong {
+  font-size: 14px;
+}
+.chat-card small {
+  color: var(--muted);
+}
+
+.chat-ask,
+.chat-error {
+  border-radius: 10px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--s-needs) 45%, transparent);
+  background: color-mix(in srgb, var(--s-needs) 9%, transparent);
+}
+.chat-error {
+  border-color: color-mix(in srgb, var(--s-fail) 45%, transparent);
+  background: color-mix(in srgb, var(--s-fail) 9%, transparent);
+}
+.chat-ask p,
+.chat-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.chat-ask .button-row,
+.chat-error .btn {
+  margin-top: 10px;
+}
+.chat-notice {
+  color: var(--dim);
+  font-size: 14px;
+}
+.chat-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.chat-status .dots {
+  gap: 3px;
+  color: var(--s-work);
+}
+.chat-status .dots span {
+  width: 5px;
+  height: 5px;
+}
+.chat-offline {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 13px;
+  color: var(--s-fail);
+}
+.chat .chat-composer {
+  margin: 0 12px calc(12px + env(safe-area-inset-bottom));
+}
+.stop-square {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-dot.busy {
+    animation: none;
+  }
 }

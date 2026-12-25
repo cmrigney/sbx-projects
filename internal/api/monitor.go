@@ -125,11 +125,24 @@ func (m *Monitor) Refresh() {
 	}
 }
 
+// List lists once, so what follows sees the sandboxes there are.
+func (m *Monitor) List(ctx context.Context) { m.list(ctx) }
+
 func (m *Monitor) list(ctx context.Context) {
+	asked := time.Now()
 	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	sbxs, err := m.svc.Backend.List(lctx)
 	cancel()
+	m.listed(ctx, sbxs, err)
+	if err == nil {
+		sctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		m.svc.SweepPorts(sctx, sbxs, asked)
+	}
+}
 
+// listed takes in what sbx listed.
+func (m *Monitor) listed(ctx context.Context, sbxs []sbx.Sandbox, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	listErr := ""

@@ -220,6 +220,33 @@ func TestEventsStartWithASnapshotThenChanges(t *testing.T) {
 	}
 }
 
+func TestStoppingSaysWhatIsKept(t *testing.T) {
+	f := newFixture(t, []sbx.MockSeed{{Name: "claude-a", Agent: "claude", Workspace: "/src/repo", Running: true, AgentUp: true, Clone: true},
+		{Name: "claude-here", Agent: "claude", Workspace: "/src/repo", Running: true, AgentUp: true}})
+	f.waitFor(t, func(m map[string]SandboxView) bool { return m["claude-a"].AgentUp && m["claude-here"].AgentUp })
+	next := f.stream(t)
+	for name, want := range map[string]string{
+		"claude-a":    "Stopped claude-a. Its clone and branch are kept.",
+		"claude-here": "Stopped claude-here. The changes in your project folder stay.",
+	} {
+		if st := f.do(t, "POST", "/v1/sandboxes/"+name+"/stop", "", nil); st != http.StatusAccepted {
+			t.Fatalf("stop %s: %d", name, st)
+		}
+		for {
+			ev, ok := next()
+			if !ok {
+				t.Fatal("stream ended")
+			}
+			if ev.Type == "action" {
+				if !ev.OK || ev.Name != name || ev.Message != want {
+					t.Fatalf("action = %+v, want %q", ev, want)
+				}
+				break
+			}
+		}
+	}
+}
+
 func TestCreateRunsThroughToTheAgent(t *testing.T) {
 	f := newFixture(t, nil)
 	var errBody map[string]string

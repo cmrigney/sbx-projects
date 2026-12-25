@@ -4,9 +4,9 @@ import UIKit
 
 /// The agent's session, as Enter attaches to it in the TUI. Leaving
 /// detaches; the agent keeps running. With `shell`, a shell in the sandbox
-/// instead, as $ opens one.
+/// instead, as $ opens one. No name means the assistant's sandbox.
 struct TerminalScreen: View {
-    let name: String
+    let name: String?
     var shell = false
 
     @Environment(AppModel.self) private var app
@@ -16,6 +16,8 @@ struct TerminalScreen: View {
     /// Detached because the app left the foreground, to attach again when
     /// it's back.
     @State private var paused = false
+
+    private var title: String { name ?? "Assistant" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +60,7 @@ struct TerminalScreen: View {
             Spacer()
             HStack(spacing: 8) {
                 Circle().fill(dot).frame(width: 8, height: 8)
-                Text(name).font(.subheadline.monospaced().weight(.semibold)).foregroundStyle(Theme.text)
+                Text(title).font(.subheadline.monospaced().weight(.semibold)).foregroundStyle(Theme.text)
                 if shell {
                     Text("shell").font(.caption.monospaced()).foregroundStyle(Theme.accent)
                 }
@@ -97,7 +99,7 @@ struct TerminalScreen: View {
                     .tint(Theme.accentFill)
                     .foregroundStyle(Theme.accentInk)
                 }
-                Button("Back to \(name)") { dismiss() }
+                Button("Back to \(title)") { dismiss() }
                     .buttonStyle(.bordered)
             }
         }

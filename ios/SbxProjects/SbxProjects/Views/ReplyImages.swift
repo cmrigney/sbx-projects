@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Where images read out of a sandbox are kept for Quick Look, which opens
-/// files rather than data. Cleared each time a reply opens.
+/// files rather than data. Cleared each time a reply or the chat opens.
 enum ReplyImageFiles {
     static let dir = FileManager.default.temporaryDirectory.appendingPathComponent("reply-images", isDirectory: true)
 

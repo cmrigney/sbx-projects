@@ -26,6 +26,7 @@ import (
 	"github.com/cmrigney/sbx-projects/internal/applog"
 	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/store"
+	"github.com/cmrigney/sbx-projects/internal/ui"
 	"github.com/cmrigney/sbx-projects/internal/webui"
 	"github.com/cmrigney/sbx-projects/internal/whisper"
 )
@@ -132,6 +133,15 @@ func serveAPI(devices *api.Devices, dir, dbPath, sbxBin string, demo bool, liste
 	}
 	port := ln.Addr().(*net.TCPAddr).Port
 	go mon.Run(ctx)
+	chat, err := newAssistant(st, be, api.NewToolbox(srv), dbPath, demo, false)
+	if err != nil {
+		return err
+	}
+	srv.Chat = chat
+	srv.ChatProgram = func(tty *os.File, cols, rows int) api.Program { return ui.NewChatProgram(chat, tty, cols, rows) }
+	chatDone := make(chan struct{})
+	go func() { chat.Run(ctx); close(chatDone) }()
+	defer func() { stop(); <-chatDone }()
 
 	listenIP := ln.Addr().(*net.TCPAddr).IP
 	srv.Hosts = func(ctx context.Context) []string { return api.Hosts(ctx, listenIP) }

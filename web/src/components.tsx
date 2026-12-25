@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { groupLabel, groupOf, type FeedKind, type Sandbox, type SandboxState } from "./api";
 import { safeName, uniqueName } from "./names";
 import { useApp } from "./store";
@@ -276,6 +276,13 @@ const icons = {
       <path d="M7 8v8m10-6c0 4-6 3-9.2 6.4" {...line} />
     </>
   ),
+  assistant: (
+    <>
+      <path d="M11 4.5 12.9 10l5.6 2-5.6 2L11 19.5 9.1 14l-5.6-2 5.6-2z" fill="currentColor" stroke="currentColor" strokeWidth={1.4} strokeLinejoin="round" />
+      <path d="M19 3.5v4M17 5.5h4" {...line} />
+    </>
+  ),
+  gear: <path d="M4 7h9m4 0h3M4 17h3m4 0h9M15 4.5v5M9 14.5v5" {...line} />,
   prompt: <path d="m5 7 5 5-5 5m7 0h7" {...line} strokeWidth={2.4} />,
   clip: <path d="m20 11.5-7.8 7.8a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8" {...line} />,
   file: <path d="M6 3h8l4 4v14H6zM14 3v4h4" {...line} />,
@@ -348,14 +355,63 @@ export function Sheet({
  * files are copied into the sandbox and the message names their paths.
  */
 export function Composer({ sandbox, placeholder, onSent }: { sandbox: Sandbox; placeholder?: string; onSent?: () => void }) {
-  const { act, fail } = useApp();
+  const { act } = useApp();
   const [text, setText] = useState("");
+  return (
+    <MessageBox
+      id="composer"
+      text={text}
+      setText={setText}
+      placeholder={placeholder ?? `Message ${sandbox.agentLabel}`}
+      disabled={!!sandbox.busy}
+      hint
+      onSend={async (message, files) => {
+        const ok = await act(sandbox.name, (c) => c.message(sandbox.name, message, files));
+        if (ok) onSent?.();
+        return ok;
+      }}
+    />
+  );
+}
+
+/** Where a message is typed and files are attached to it. What's in it stays when sending fails. */
+export function MessageBox({
+  id,
+  input,
+  text,
+  setText,
+  placeholder,
+  label,
+  className = "",
+  hint,
+  disabled,
+  onSend,
+  onStop,
+}: {
+  id?: string;
+  input?: RefObject<HTMLTextAreaElement | null>;
+  text: string;
+  setText: (text: string) => void;
+  placeholder: string;
+  label?: string;
+  className?: string;
+  /** Shows that Enter sends. */
+  hint?: boolean;
+  disabled?: boolean;
+  /** Sends the message, and says whether that worked. */
+  onSend: (text: string, files: File[]) => Promise<boolean>;
+  /** Given while there is something to stop, which the button does with nothing to send. */
+  onStop?: () => void;
+}) {
+  const { fail } = useApp();
   const [files, setFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const own = useRef<HTMLTextAreaElement>(null);
+  const ref = input ?? own;
   const picker = useRef<HTMLInputElement>(null);
   const trimmed = text.trim();
-  const canSend = (trimmed !== "" || files.length > 0) && !sending && !sandbox.busy;
+  const empty = trimmed === "" && files.length === 0;
+  const canSend = !empty && !sending && !disabled;
 
   // Grows with what's typed, up to six lines.
   useEffect(() => {
@@ -363,7 +419,7 @@ export function Composer({ sandbox, placeholder, onSent }: { sandbox: Sandbox; p
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [text]);
+  }, [text, ref]);
 
   const attach = (list: FileList | File[] | null) => {
     if (!list || !list.length) return;
@@ -391,17 +447,16 @@ export function Composer({ sandbox, placeholder, onSent }: { sandbox: Sandbox; p
   const send = async () => {
     if (!canSend) return;
     setSending(true);
-    if (await act(sandbox.name, (c) => c.message(sandbox.name, trimmed, files))) {
+    if (await onSend(trimmed, files)) {
       setText("");
       setFiles([]);
-      onSent?.();
     }
     setSending(false);
   };
 
   return (
     <form
-      className={`composer${files.length ? " has-files" : ""}`}
+      className={`composer ${className}${files.length ? " has-files" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         send();
@@ -451,11 +506,11 @@ export function Composer({ sandbox, placeholder, onSent }: { sandbox: Sandbox; p
           }}
         />
         <textarea
-          id="composer"
+          id={id}
           ref={ref}
           rows={1}
           value={text}
-          placeholder={placeholder ?? `Message ${sandbox.agentLabel}`}
+          placeholder={placeholder}
           onChange={(e) => setText(e.target.value)}
           onPaste={(e) => {
             // Pasting a screenshot attaches it.
@@ -471,12 +526,18 @@ export function Composer({ sandbox, placeholder, onSent }: { sandbox: Sandbox; p
               send();
             }
           }}
-          aria-label={placeholder ?? `Message ${sandbox.agentLabel}`}
+          aria-label={label ?? placeholder}
         />
-        <kbd className="hint composer-hint">⏎</kbd>
-        <button type="submit" className="send" disabled={!canSend} aria-label="Send">
-          {sending ? <span className="spinner small" /> : <Icon name="send" size={18} />}
-        </button>
+        {hint && <kbd className="hint composer-hint">⏎</kbd>}
+        {onStop && empty && !sending ? (
+          <button type="button" className="send stop" onClick={onStop} aria-label="Stop">
+            <span className="stop-square" />
+          </button>
+        ) : (
+          <button type="submit" className="send" disabled={!canSend} aria-label="Send">
+            {sending ? <span className="spinner small" /> : <Icon name="send" size={18} />}
+          </button>
+        )}
       </div>
     </form>
   );

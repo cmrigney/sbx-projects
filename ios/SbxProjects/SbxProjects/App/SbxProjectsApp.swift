@@ -30,21 +30,29 @@ struct SbxProjectsApp: App {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @State private var tab = "sandboxes"
 
     var body: some View {
+        @Bindable var app = app
         Group {
             if app.server == nil {
                 PairingView()
             } else {
-                TabView {
+                TabView(selection: $tab) {
                     SandboxListView()
                         .tabItem { Label("Sandboxes", systemImage: "terminal") }
+                        .tag("sandboxes")
                     SettingsView()
                         .tabItem { Label("Settings", systemImage: "gearshape") }
+                        .tag("settings")
                 }
             }
         }
         .tint(Theme.accent)
+        .sheet(isPresented: $app.chatOpen) { AssistantView(viewing: app.chatViewing) }
+        .onChange(of: app.openRequest) { _, name in
+            if name != nil { tab = "sandboxes" }
+        }
         .overlay(alignment: .top) { ToastView() }
     }
 }

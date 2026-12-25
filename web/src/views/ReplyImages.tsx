@@ -149,7 +149,8 @@ export function ReplyGallery({ paths, loaded, onOpen }: { paths: string[]; loade
 }
 
 /** One image full screen, with a way to save it. Escape, the close button or a tap outside it close it. */
-export function Lightbox({ path, url, onClose }: { path: string; url: string; onClose: () => void }) {
+export function Lightbox({ path, title, url, onClose }: { path: string; title?: string; url: string; onClose: () => void }) {
+  const name = title ?? baseName(path);
   useEffect(() => {
     // Before the sheet's own Escape, so only the image closes.
     const onKey = (e: KeyboardEvent) => {
@@ -165,14 +166,14 @@ export function Lightbox({ path, url, onClose }: { path: string; url: string; on
       className="lightbox"
       role="dialog"
       aria-modal
-      aria-label={baseName(path)}
+      aria-label={name}
       onClick={(e) => {
         e.stopPropagation();
         onClose();
       }}
     >
       <header onClick={(e) => e.stopPropagation()}>
-        <code title={path}>{baseName(path)}</code>
+        {title ? <strong className="truncate">{title}</strong> : <code title={path}>{name}</code>}
         <a className="ghost" href={url} download={baseName(path)}>
           Save
         </a>
@@ -180,7 +181,7 @@ export function Lightbox({ path, url, onClose }: { path: string; url: string; on
           <Icon name="close" size={18} />
         </button>
       </header>
-      <img src={url} alt={baseName(path)} onClick={(e) => e.stopPropagation()} />
+      <img src={url} alt={name} onClick={(e) => e.stopPropagation()} />
     </div>,
     document.body,
   );

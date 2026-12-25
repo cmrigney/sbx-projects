@@ -1,6 +1,7 @@
 import { Suspense, lazy, useSyncExternalStore } from "react";
 import { useApp } from "./store";
 import { Empty, Toasts, useRoute } from "./components";
+import { Assistant } from "./views/Assistant";
 import { NewProject } from "./views/NewProject";
 import { NewSandbox } from "./views/NewSandbox";
 import { Pairing } from "./views/Pairing";
@@ -66,6 +67,7 @@ export function App() {
           <TerminalView key={route.sheet} sandbox={open} shell={route.sheet === "shell"} />
         </Suspense>
       )}
+      {!(route.page === "sandbox" && (route.sheet === "terminal" || route.sheet === "shell")) && <Assistant wide={wide} viewing={name} />}
       <Toasts />
     </div>
   );

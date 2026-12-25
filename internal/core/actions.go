@@ -49,10 +49,19 @@ func (s *Service) Resume(rec *store.Sandbox) []Step {
 	return []Step{s.startSandbox(rec.Name), s.StartAgent(rec, "", true)}
 }
 
-// Stop stops the sandbox. Its clone and branch are kept.
+// Stopped says that a sandbox was stopped, and what became of its work.
+func Stopped(rec *store.Sandbox) string {
+	if rec.Clone {
+		return "Stopped " + rec.Name + ". Its clone and branch are kept."
+	}
+	return "Stopped " + rec.Name + ". The changes in your project folder stay."
+}
+
+// Stop stops the sandbox. Its work is kept.
 func (s *Service) Stop(name string) []Step {
 	be := s.Backend
 	return []Step{{Busy: "Stopping", Verb: "Stopping", Run: func(ctx context.Context) (string, error) {
+		s.revokePorts(ctx, func(g store.AssistantPort) bool { return g.Sandbox == name })
 		return "", be.Stop(ctx, name)
 	}}}
 }
@@ -62,6 +71,8 @@ func (s *Service) Stop(name string) []Step {
 func (s *Service) Remove(name string, running bool) []Step {
 	be, st := s.Backend, s.Store
 	return []Step{{Busy: "Removing", Verb: "Removing", Run: func(ctx context.Context) (string, error) {
+		ours := func(g store.AssistantPort) bool { return g.Sandbox == name }
+		s.revokePorts(ctx, ours)
 		if running {
 			if err := be.Stop(ctx, name); err != nil {
 				return "", err
@@ -70,6 +81,7 @@ func (s *Service) Remove(name string, running bool) []Step {
 		if err := be.Remove(ctx, name); err != nil {
 			return "", err
 		}
+		s.forgetPorts(ours)
 		warn(st.RemoveSandbox(name), "forget a removed sandbox", "sandbox", name)
 		return "", nil
 	}}}
@@ -87,13 +99,22 @@ func (s *Service) PublishPort(name string, p sbx.Port) []Step {
 	}}}
 }
 
-// UnpublishPort stops forwarding ports the sandbox has published.
+// UnpublishPort stops forwarding ports the sandbox has published, and takes
+// back the assistant's access to them.
 func (s *Service) UnpublishPort(name string, ports ...sbx.Port) []Step {
 	be := s.Backend
 	var steps []Step
 	for _, p := range ports {
 		steps = append(steps, Step{Busy: fmt.Sprintf("Unpublishing port %d", p.HostPort), Verb: "Unpublishing a port on", Run: func(ctx context.Context) (string, error) {
-			return "", be.UnpublishPort(ctx, name, p)
+			ours := func(g store.AssistantPort) bool {
+				return g.Sandbox == name && g.HostPort == p.HostPort && g.SandboxPort == p.SandboxPort && TCP(p)
+			}
+			s.revokePorts(ctx, ours)
+			if err := be.UnpublishPort(ctx, name, p); err != nil {
+				return "", err
+			}
+			s.forgetPorts(ours)
+			return "", nil
 		}})
 	}
 	return steps
@@ -148,9 +169,7 @@ func (s *Service) SendFiles(rec *store.Sandbox, running, agentUp bool, text, dir
 	return append([]Step{attach}, steps...)
 }
 
-// copyIn makes dir in the sandbox and copies each file into it under its
-// own name. dir is made by the caller, so it needs no quoting beyond
-// what's here.
+// copyIn is CopyFiles as a step.
 func (s *Service) copyIn(name, dir string, files []string) Step {
 	be := s.Backend
 	busy := "Attaching a file"
@@ -158,20 +177,27 @@ func (s *Service) copyIn(name, dir string, files []string) Step {
 		busy = fmt.Sprintf("Attaching %d files", len(files))
 	}
 	return Step{Busy: busy, Verb: "Attaching files to", Run: func(ctx context.Context) (string, error) {
-		if _, err := be.Exec(ctx, name, fmt.Sprintf("mkdir -p '%s'", dir)); err != nil {
-			return "", err
-		}
-		for _, f := range files {
-			if err := be.CopyIn(ctx, name, f, path.Join(dir, filepath.Base(f))); err != nil {
-				return "", err
-			}
-		}
-		// The copies keep the Mac user's uid, so the agent can read them
-		// but not change or delete them. Giving them to the sandbox's user
-		// needs sudo, which a sandbox may not allow, so it is only tried.
-		_, err := be.Exec(ctx, name, fmt.Sprintf(`sudo -n chown -R "$(id -u):$(id -g)" '%s' 2>/dev/null || true`, dir))
-		return "", err
+		return "", CopyFiles(ctx, be, name, dir, files)
 	}}
+}
+
+// CopyFiles makes dir in a running sandbox and copies each file on the host
+// into it under its own name. dir is made by the caller, so it needs no
+// quoting beyond what's here.
+func CopyFiles(ctx context.Context, be sbx.Backend, name, dir string, files []string) error {
+	if _, err := be.Exec(ctx, name, fmt.Sprintf("mkdir -p '%s'", dir)); err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := be.CopyIn(ctx, name, f, path.Join(dir, filepath.Base(f))); err != nil {
+			return err
+		}
+	}
+	// The copies keep the Mac user's uid, so the agent can read them but
+	// not change or delete them. Giving them to the sandbox's user needs
+	// sudo, which a sandbox may not allow, so it is only tried.
+	_, err := be.Exec(ctx, name, fmt.Sprintf(`sudo -n chown -R "$(id -u):$(id -g)" '%s' 2>/dev/null || true`, dir))
+	return err
 }
 
 // AttachNote adds the paths of attached files to a message, on the same

@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"time"
 
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
 	"github.com/cmrigney/sbx-projects/internal/store"
 )
@@ -74,7 +76,7 @@ func seedDemo(st *store.Store) *sbx.Mock {
 			},
 		}},
 		{skills, "Explain skill publishing in the CLI help", sbx.MockSeed{
-			Name: "gemini-docs-publish", Agent: "gemini", Workspace: skills.Path, Branch: "docs/publish-help",
+			Name: "opencode-docs-publish", Agent: "opencode", Workspace: skills.Path, Branch: "docs/publish-help",
 			Running: true, AgentUp: true, Clone: true, CPUs: 2, MemoryMiB: 4096, Age: 40 * time.Minute,
 		}},
 		{skills, "Review: pull errors include the skill reference", sbx.MockSeed{
@@ -121,7 +123,7 @@ func seedDemo(st *store.Store) *sbx.Mock {
 				ev(11, "ev", "Notification", "ntype", "idle_prompt", "msg", "Claude is waiting for your input"),
 			},
 			Files:  []string{"24\t3\tui/src/App.tsx"},
-			Images: map[string][]byte{"/tmp/screenshots/loading.png": demoScreenshot()},
+			Images: map[string][]byte{"/tmp/screenshots/loading.png": demoScreenshot(demoBlue)},
 		}},
 		{sftp, "Document S3 server configuration", sbx.MockSeed{
 			Name: "claude-node-sftp-s3", Agent: "claude", Workspace: sftp.Path, Branch: "docs/server-configuration",
@@ -141,6 +143,8 @@ func seedDemo(st *store.Store) *sbx.Mock {
 		})
 	}
 	m := sbx.NewMock(seeds)
+	m.Agent = assistant.DemoAgent
+	m.Images = map[string][]byte{"/tmp/shots/a.png": demoScreenshot(demoBlue), "/tmp/shots/b.png": demoScreenshot(color.RGBA{0xf9, 0x73, 0x16, 0xff})}
 	// Stopped sandboxes are never probed, so give them the activity they
 	// had when they last ran.
 	for _, r := range recs {

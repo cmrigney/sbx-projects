@@ -152,7 +152,17 @@ nonisolated final class APIClient: Sendable {
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&+=#?")
         let query = path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
-        var req = request("GET", "/v1/sandboxes/\(escape(name))/image?path=\(query)")
+        return try await imageData("/v1/sandboxes/\(escape(name))/image?path=\(query)")
+    }
+
+    /// A picture shown in the chat with the assistant. A 404 means it isn't
+    /// kept anymore.
+    func chatImage(_ id: Int64) async throws -> Data {
+        try await imageData("/v1/assistant/images/\(id)")
+    }
+
+    private func imageData(_ path: String) async throws -> Data {
+        var req = request("GET", path)
         req.timeoutInterval = 40
         let data: Data
         let response: URLResponse
@@ -186,19 +196,25 @@ nonisolated final class APIClient: Sendable {
         guard !files.isEmpty else {
             return try await perform(request("POST", path, body: ["text": text]))
         }
+        return try await perform(formRequest(path, fields: ["text": text], files: files))
+    }
+
+    private func formRequest(_ path: String, fields: [String: String], files: [Attachment]) -> URLRequest {
         let boundary = "sbxp-\(UUID().uuidString)"
         var req = request("POST", path)
         req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Self.form(text: text, files: files, boundary: boundary)
+        req.httpBody = Self.form(fields: fields, files: files, boundary: boundary)
         // Photos can take a while over Wi-Fi.
         req.timeoutInterval = 300
-        return try await perform(req)
+        return req
     }
 
-    private static func form(text: String, files: [Attachment], boundary: String) -> Data {
+    private static func form(fields: [String: String], files: [Attachment], boundary: String) -> Data {
         var body = Data()
         func add(_ s: String) { body.append(Data(s.utf8)) }
-        add("--\(boundary)\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n\(text)\r\n")
+        for (name, value) in fields {
+            add("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n")
+        }
         for f in files {
             let filename = f.name.map { $0 == "\"" || $0.isNewline ? "_" : $0 }
             add("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"\(String(filename))\"\r\n")
@@ -247,8 +263,10 @@ nonisolated final class APIClient: Sendable {
     /// with `shell` a shell in the sandbox, as $ opens one.
     /// Output arrives as binary frames; send keystrokes as binary frames and
     /// resizes as JSON text. The session's delegate pins the certificate.
-    func terminal(_ name: String, cols: Int, rows: Int, shell: Bool = false) -> URLSessionWebSocketTask {
-        var req = request("GET", "/v1/sandboxes/\(escape(name))/terminal?cols=\(cols)&rows=\(rows)\(shell ? "&shell=1" : "")")
+    /// Without a name, the terminal is the assistant's.
+    func terminal(_ name: String?, cols: Int, rows: Int, shell: Bool = false) -> URLSessionWebSocketTask {
+        let base = name.map { "/v1/sandboxes/\(escape($0))" } ?? "/v1/assistant"
+        var req = request("GET", "\(base)/terminal?cols=\(cols)&rows=\(rows)\(shell ? "&shell=1" : "")")
         req.setValue(Self.terminalProtocol, forHTTPHeaderField: "Sec-WebSocket-Protocol")
         // An idle terminal is quiet for as long as the agent is; the pings
         // both ways are what keep it open.
@@ -261,10 +279,60 @@ nonisolated final class APIClient: Sendable {
     /// The change stream. Each event is one "data:" line, so reading line
     /// by line is enough; `lines` drops the blank lines between events.
     func events() -> AsyncThrowingStream<ServerEvent, Error> {
+        stream("/v1/events")
+    }
+
+    // MARK: The assistant
+
+    /// The chat with the assistant, streamed as events() streams sandboxes.
+    func chatEvents() -> AsyncThrowingStream<ChatEvent, Error> {
+        stream("/v1/assistant/events")
+    }
+
+    private struct Accepted: Decodable {}
+    private struct ChatMessage: Encodable {
+        let text: String
+        let sandbox: String?
+    }
+    private struct ChatAnswer: Encodable {
+        let item: Int64
+        let option: String
+    }
+    private struct ChatSettings: Encodable {
+        let model: String?
+        let limit: Int?
+    }
+
+    /// Sends a message, with the sandbox on screen so "this" means it.
+    func sendChat(_ text: String, viewing: String?, files: [Attachment]) async throws {
+        let path = "/v1/assistant/messages"
+        guard !files.isEmpty else {
+            let _: Accepted = try await perform(request("POST", path, body: ChatMessage(text: text, sandbox: viewing)))
+            return
+        }
+        var fields = ["text": text]
+        fields["sandbox"] = viewing
+        let _: Accepted = try await perform(formRequest(path, fields: fields, files: files))
+    }
+
+    func answerChat(_ item: Int64, _ option: String) async throws {
+        let _: Accepted = try await perform(request("POST", "/v1/assistant/answer", body: ChatAnswer(item: item, option: option)))
+    }
+
+    /// "cancel" or "new".
+    func actOnChat(_ action: String) async throws {
+        let _: Accepted = try await perform(request("POST", "/v1/assistant/\(action)"))
+    }
+
+    func setChat(model: String? = nil, limit: Int? = nil) async throws {
+        let _: Accepted = try await perform(request("POST", "/v1/assistant/settings", body: ChatSettings(model: model, limit: limit)))
+    }
+
+    private func stream<Event: Decodable & Sendable>(_ path: String) -> AsyncThrowingStream<Event, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    var req = self.request("GET", "/v1/events")
+                    var req = self.request("GET", path)
                     // The server pings every 15 seconds, so a longer silence
                     // means the connection is gone.
                     req.timeoutInterval = 45
@@ -276,7 +344,7 @@ nonisolated final class APIClient: Sendable {
                     let decoder = Self.decoder()
                     for try await line in bytes.lines {
                         guard line.hasPrefix("data: ") else { continue }
-                        let event = try decoder.decode(ServerEvent.self, from: Data(line.dropFirst(6).utf8))
+                        let event = try decoder.decode(Event.self, from: Data(line.dropFirst(6).utf8))
                         continuation.yield(event)
                     }
                     continuation.finish()

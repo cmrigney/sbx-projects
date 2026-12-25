@@ -13,7 +13,7 @@ type Agent struct {
 
 // Agents are the agents the New sandbox form offers, in its order.
 var Agents = []Agent{
-	{"claude", "Claude Code"}, {"codex", "Codex"}, {"gemini", "Gemini CLI"}, {"opencode", "opencode"}, {"shell", "Shell"},
+	{"claude", "Claude Code"}, {"codex", "Codex"}, {"opencode", "opencode"}, {"shell", "Shell"},
 }
 
 // AgentLabel is the agent's name in the UI.
@@ -23,8 +23,12 @@ func AgentLabel(id string) string {
 			return a.Label
 		}
 	}
-	if id == "" {
+	switch id {
+	case "":
 		return "Agent"
+	case "gemini":
+		// sbx 0.53 retired it, but sandboxes made before still run.
+		return "Gemini CLI"
 	}
 	return id
 }

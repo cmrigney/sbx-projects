@@ -137,7 +137,7 @@ func (s *Server) newProject(w http.ResponseWriter, r *http.Request) {
 		v.Warning = verb + " " + name + " failed: " + failed.Error()
 	} else if task != "" {
 		creq.ProjectID = p.ID
-		sv, err := s.startSandbox(creq)
+		sv, _, err := s.startSandbox(creq, &upload{})
 		if err != nil {
 			v.Warning = err.Error()
 		} else {

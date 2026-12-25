@@ -21,6 +21,8 @@ type Service struct {
 	Store   *store.Store
 	// Demo keeps reads off the host, whose paths demo data makes up.
 	Demo bool
+
+	sweep portSweep
 }
 
 // Step is one part of an action.

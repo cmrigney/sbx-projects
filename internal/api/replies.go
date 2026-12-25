@@ -11,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/cmrigney/sbx-projects/internal/agent"
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
 )
 
@@ -81,6 +82,34 @@ func (s *Server) replyAction(ctx context.Context, c *websocket.Conn, r *http.Req
 		answer = map[string]string{"type": "reply-error", "message": message}
 		return nil
 	}
+	copyText := func(reply string) error {
+		text, copied, total := plainReply(reply)
+		if text == "" {
+			return failed("The reply is empty")
+		}
+		answer = map[string]any{"type": "reply", "text": text, "copied": copied, "total": total}
+		return nil
+	}
+	if r.PathValue("name") == "" && s.Chat != nil {
+		// The terminal is the assistant's chat.
+		reply := lastWords(s.Chat.Snapshot().Items)
+		if reply == "" {
+			_ = failed("No reply yet")
+		} else if kind == "reply-copy" {
+			_ = copyText(reply)
+		} else {
+			_ = failed("No PR link in last reply")
+			s.Monitor.mu.Lock()
+			for _, p := range s.Monitor.projects {
+				if link := lastPRLink(reply, p.Remote); p.Remote != "" && link != "" {
+					answer = map[string]any{"type": "review", "url": link, "projectId": p.ID}
+				}
+			}
+			s.Monitor.mu.Unlock()
+		}
+		writeTextJSON(ctx, c, answer)
+		return
+	}
 	err := s.withSandbox(r, func(it item) error {
 		if it.probe == nil || it.probe.Recap == nil {
 			if !agent.ReportsActivity(it.rec.Agent) {
@@ -90,12 +119,7 @@ func (s *Server) replyAction(ctx context.Context, c *websocket.Conn, r *http.Req
 		}
 		reply := it.probe.Recap.Text
 		if kind == "reply-copy" {
-			text, copied, total := plainReply(reply)
-			if text == "" {
-				return failed("The reply is empty")
-			}
-			answer = map[string]any{"type": "reply", "text": text, "copied": copied, "total": total}
-			return nil
+			return copyText(reply)
 		}
 		link := lastPRLink(reply, it.project.Remote)
 		if link == "" {
@@ -108,4 +132,14 @@ func (s *Server) replyAction(ctx context.Context, c *websocket.Conn, r *http.Req
 		answer = map[string]string{"type": "reply-error", "message": "Sandbox not found"}
 	}
 	writeTextJSON(ctx, c, answer)
+}
+
+// lastWords is the last thing the assistant said.
+func lastWords(items []assistant.Item) string {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind == assistant.KindText {
+			return items[i].Text
+		}
+	}
+	return ""
 }

@@ -8,9 +8,11 @@ import (
 	"math"
 )
 
+var demoBlue = color.RGBA{0x3b, 0x82, 0xf6, 0xff}
+
 // demoScreenshot draws the screenshot the demo's agent says it took: a
 // window with a spinner and a loading bar.
-func demoScreenshot() []byte {
+func demoScreenshot(accent color.RGBA) []byte {
 	const w, h = 960, 600
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	fill := func(x0, y0, x1, y1 int, c color.RGBA) {
@@ -23,7 +25,6 @@ func demoScreenshot() []byte {
 	bg := color.RGBA{0x17, 0x1a, 0x21, 0xff}
 	bar := color.RGBA{0x22, 0x27, 0x31, 0xff}
 	muted := color.RGBA{0x33, 0x3a, 0x48, 0xff}
-	accent := color.RGBA{0x3b, 0x82, 0xf6, 0xff}
 	fill(0, 0, w, h, bg)
 	fill(0, 0, w, 44, bar)
 	for i, c := range []color.RGBA{{0xef, 0x44, 0x44, 0xff}, {0xf5, 0x9e, 0x0b, 0xff}, {0x22, 0xc5, 0x5e, 0xff}} {

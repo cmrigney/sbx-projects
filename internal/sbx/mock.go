@@ -6,7 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
+	"net"
+	"os"
 	"os/exec"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,6 +28,13 @@ type Mock struct {
 	sbxs map[string]*mockSandbox
 	ord  []string
 	mcps []MCPServer
+	// Agent answers what Connect starts.
+	Agent func(io.ReadWriteCloser)
+	// Images are in every sandbox Create makes, by path. Set them before
+	// using the mock.
+	Images map[string][]byte
+	// allowed are the host ports each sandbox may reach.
+	allowed map[string][]int
 }
 
 type mockSandbox struct {
@@ -117,11 +129,22 @@ func (m *Mock) Create(ctx context.Context, o CreateOptions) error {
 	if _, ok := m.sbxs[o.Name]; ok {
 		return fmt.Errorf("sbx run: sandbox %q already exists", o.Name)
 	}
+	// Docker's published kits only go on a workload kit.
+	if !strings.Contains(o.Agent, "/") && slices.ContainsFunc(o.Kits, func(k string) bool { return strings.HasPrefix(k, "docker.io/sbx/") }) {
+		return fmt.Errorf(`sbx create: no kit in the set defines the sandbox itself; a set of v3 kits needs exactly one with "kind: workload"`)
+	}
+	// sbx names a workload's agent after its repository.
+	agent, _, _ := strings.Cut(path.Base(o.Agent), ":")
 	now := time.Now()
+	var workspaces []string
+	branch := ""
+	if o.Path != "" {
+		workspaces, branch = []string{o.Path}, "main"
+	}
 	m.sbxs[o.Name] = &mockSandbox{
-		Sandbox: Sandbox{Name: o.Name, Agent: o.Agent, Status: "running", Workspaces: []string{o.Path}, CPUs: 4, MemoryMiB: 8192,
+		Sandbox: Sandbox{Name: o.Name, Agent: agent, Status: "running", Workspaces: workspaces, CPUs: 4, MemoryMiB: 8192,
 			CreatedAt: &now, LastUsedAt: &now, Detached: true},
-		clone: o.Clone, kits: o.Kits, mcps: o.MCPs, branch: "main",
+		clone: o.Clone, kits: o.Kits, mcps: o.MCPs, branch: branch, images: maps.Clone(m.Images),
 		script: demoScript(),
 	}
 	m.ord = append([]string{o.Name}, m.ord...)
@@ -218,6 +241,14 @@ func (m *Mock) CopyIn(ctx context.Context, name, src, dst string) error {
 	if s.Status != "running" {
 		return fmt.Errorf("sbx cp: sandbox %q is not running", name)
 	}
+	b, err := os.ReadFile(src)
+	if err != nil {
+		return fmt.Errorf("sbx cp: %w", err)
+	}
+	if s.images == nil {
+		s.images = map[string][]byte{}
+	}
+	s.images[dst] = b
 	s.copied = append(s.copied, dst)
 	return nil
 }
@@ -397,6 +428,44 @@ func (s *mockSandbox) patch() string {
 		}
 	}
 	return b.String()
+}
+
+func (m *Mock) Connect(name string, argv ...string) (io.ReadWriteCloser, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s, ok := m.sbxs[name]; !ok || s.Status != "running" {
+		return nil, fmt.Errorf("sbx exec: sandbox %q is not running", name)
+	}
+	if m.Agent == nil {
+		return nil, fmt.Errorf("sbx exec: %s: not found", argv[0])
+	}
+	client, agent := net.Pipe()
+	go m.Agent(agent)
+	return client, nil
+}
+
+func (m *Mock) AllowHostPort(_ context.Context, name string, port int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.allowed == nil {
+		m.allowed = map[string][]int{}
+	}
+	m.allowed[name] = append(m.allowed[name], port)
+	return nil
+}
+
+func (m *Mock) DenyHostPort(_ context.Context, name string, port int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.allowed[name] = slices.DeleteFunc(m.allowed[name], func(p int) bool { return p == port })
+	return nil
+}
+
+// Allowed lists the host ports the sandbox may reach.
+func (m *Mock) Allowed(name string) []int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.allowed[name])
 }
 
 func (m *Mock) Interactive(name string, argv ...string) *exec.Cmd {

@@ -831,6 +831,18 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case m.modal != nil:
 		return m.modalKey(k)
+	case m.chatOpen:
+		if key == "esc" {
+			return m.toggleChat()
+		}
+		if key == "ctrl+p" {
+			return m.chat.showPicture()
+		}
+		if key == "ctrl+t" {
+			return m.chatShell()
+		}
+		m.chat.key(k)
+		return nil
 	case m.help:
 		if key == "esc" || key == "?" || key == "q" {
 			m.help = false
@@ -883,6 +895,8 @@ func (m *Model) onKey(k tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case "?":
 		m.help = true
+	case "a":
+		return m.toggleChat()
 	case "tab":
 		m.focus = (m.focus + 1) % 3
 	case "shift+tab":

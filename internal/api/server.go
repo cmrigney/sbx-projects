@@ -8,9 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cmrigney/sbx-projects/internal/agent"
+	"github.com/cmrigney/sbx-projects/internal/assistant"
 	"github.com/cmrigney/sbx-projects/internal/core"
 	"github.com/cmrigney/sbx-projects/internal/sbx"
 	"github.com/cmrigney/sbx-projects/internal/store"
@@ -42,6 +43,11 @@ type Server struct {
 	// they learn new ones without pairing again. Nil lists none.
 	Hosts func(context.Context) []string
 
+	// Chat is the assistant. Nil serves none.
+	Chat assistant.Chat
+	// ChatProgram draws the assistant's chat on a terminal of a size.
+	ChatProgram func(tty *os.File, cols, rows int) Program
+
 	// making holds one new project at a time.
 	making sync.Mutex
 }
@@ -55,8 +61,25 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{name}/terminal", s.terminal)
 	mux.HandleFunc("GET /v1/dictate", s.dictate)
 
+	mux.HandleFunc("GET /v1/assistant/terminal", s.chatTerminal)
+
 	auth := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	auth("GET /v1/events", s.events)
+	s.chatRoutes(auth)
+	s.routes(auth)
+	return mux
+}
+
+// local serves the assistant's tools, which run in this process and so
+// need no token.
+func (s *Server) local() http.Handler {
+	mux := http.NewServeMux()
+	s.routes(func(pattern string, h http.HandlerFunc) { mux.HandleFunc(pattern, h) })
+	return mux
+}
+
+// routes are the requests about projects and sandboxes.
+func (s *Server) routes(auth func(string, http.HandlerFunc)) {
 	auth("GET /v1/projects", s.projects)
 	auth("POST /v1/projects", s.newProject)
 	auth("GET /v1/project-options", s.projectOptions)
@@ -76,7 +99,6 @@ func (s *Server) Handler() http.Handler {
 	auth("POST /v1/sandboxes/{name}/checkout", s.checkout)
 	auth("POST /v1/sandboxes/{name}/ports", s.publishPort)
 	auth("POST /v1/sandboxes/{name}/ports/unpublish", s.unpublishPort)
-	return mux
 }
 
 // apiError is an error with the HTTP status it is answered with.
@@ -360,8 +382,8 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, fn func(it item) ([
 // carry files, which are copied into the sandbox first and named in the
 // message by their paths there.
 func (s *Server) message(w http.ResponseWriter, r *http.Request) {
-	up := &upload{}
-	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
+	up := uploadFrom(r)
+	if isForm(r) {
 		var err error
 		if up, err = readUpload(w, r); err != nil {
 			writeErr(w, err)
@@ -372,6 +394,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 			Text string `json:"text"`
 		}
 		if err := readJSON(r, &req); err != nil {
+			up.remove()
 			writeErr(w, err)
 			return
 		}
@@ -390,14 +413,7 @@ func (s *Server) message(w http.ResponseWriter, r *http.Request) {
 		msg := core.AttachNote(text, up.sandboxPaths(dir))
 		return s.Monitor.svc.SendFiles(it.rec, it.running(), it.agentUp, msg, dir, up.files), done, nil
 	})
-	if finished == nil {
-		up.remove()
-		return
-	}
-	go func() {
-		<-finished
-		up.remove()
-	}()
+	up.removeAfter(finished)
 }
 
 func (s *Server) openPR(w http.ResponseWriter, r *http.Request) {
@@ -415,7 +431,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 		if !it.running() {
 			return nil, "", fail(http.StatusConflict, "%s is already stopped", it.rec.Name)
 		}
-		return s.Monitor.svc.Stop(it.rec.Name), "Stopped " + it.rec.Name + ". Its clone and branch are kept.", nil
+		return s.Monitor.svc.Stop(it.rec.Name), core.Stopped(it.rec), nil
 	})
 }
 
@@ -513,9 +529,18 @@ type CreateRequest struct {
 	// start with the agent's default and leave the remembered pick alone.
 	Effort *string  `json:"effort"`
 	MCPs   []string `json:"mcps"`
+	// keepMCPs leaves the project's remembered servers alone.
+	keepMCPs bool
 }
 
+// keepMCPsKey marks the context of a request whose servers are the
+// assistant's pick, not the user's.
+type keepMCPsKey struct{}
+
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
+	up := uploadFrom(r)
+	var finished <-chan error
+	defer func() { up.removeAfter(finished) }()
 	var req CreateRequest
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, err)
@@ -525,10 +550,11 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	req.keepMCPs = r.Context().Value(keepMCPsKey{}) != nil
 	m := s.Monitor
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	v, err := s.startSandbox(req)
+	v, finished, err := s.startSandbox(req, up)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -538,15 +564,16 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 
 // startSandbox records a checked request's sandbox and starts making it.
 // Callers hold m.mu.
-func (s *Server) startSandbox(req CreateRequest) (SandboxView, error) {
+func (s *Server) startSandbox(req CreateRequest, up *upload) (v SandboxView, finished <-chan error, err error) {
 	m := s.Monitor
 	i := slices.IndexFunc(m.projects, func(p store.Project) bool { return p.ID == req.ProjectID })
 	if i < 0 {
-		return SandboxView{}, fail(http.StatusNotFound, "There's no project with ID %d", req.ProjectID)
+		return v, nil, fail(http.StatusNotFound, "There's no project with ID %d", req.ProjectID)
 	}
 	p := &m.projects[i]
 	creq := core.CreateRequest{Agent: req.Agent, Source: req.Source, Value: req.Value, Task: req.Task, Clone: req.Clone,
-		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: true}
+		Kits: req.Kits, Model: req.Model, MCPs: req.MCPs, RememberMCPs: !req.keepMCPs,
+		Files: up.files, FilesDir: up.sandboxDir()}
 	if req.Effort != nil {
 		creq.Effort, creq.RememberEffort = *req.Effort, true
 	}
@@ -557,11 +584,11 @@ func (s *Server) startSandbox(req CreateRequest) (SandboxView, error) {
 	}
 	rec, steps, err := m.svc.Create(p, creq, taken)
 	if err != nil {
-		return SandboxView{}, fmt.Errorf("Could not save the sandbox: %w", err)
+		return v, nil, fmt.Errorf("Could not save the sandbox: %w", err)
 	}
 	m.recs[rec.Name] = rec
-	m.run(rec.Name, steps, "Created "+rec.Name)
-	return sandboxView(m.item(rec)), nil
+	finished = m.run(rec.Name, steps, "Created "+rec.Name)
+	return sandboxView(m.item(rec)), finished, nil
 }
 
 // checkCreate validates the form and tidies it for core.Create.
