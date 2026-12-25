@@ -49,7 +49,15 @@ func (s *Service) Resume(rec *store.Sandbox) []Step {
 	return []Step{s.startSandbox(rec.Name), s.StartAgent(rec, "", true)}
 }
 
-// Stop stops the sandbox. Its clone and branch are kept.
+// Stopped says that a sandbox was stopped, and what became of its work.
+func Stopped(rec *store.Sandbox) string {
+	if rec.Clone {
+		return "Stopped " + rec.Name + ". Its clone and branch are kept."
+	}
+	return "Stopped " + rec.Name + ". The changes in your project folder stay."
+}
+
+// Stop stops the sandbox. Its work is kept.
 func (s *Service) Stop(name string) []Step {
 	be := s.Backend
 	return []Step{{Busy: "Stopping", Verb: "Stopping", Run: func(ctx context.Context) (string, error) {

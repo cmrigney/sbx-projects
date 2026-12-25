@@ -886,7 +886,7 @@ func (m *Model) stop() tea.Cmd {
 		return nil
 	}
 	name := it.name()
-	return m.run(name, m.svc.Stop(name), nil, "Stopped "+name+". Its clone and branch are kept.")
+	return m.run(name, m.svc.Stop(name), nil, core.Stopped(it.rec))
 }
 
 func (m *Model) askRemove() tea.Cmd {

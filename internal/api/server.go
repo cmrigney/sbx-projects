@@ -431,7 +431,7 @@ func (s *Server) stop(w http.ResponseWriter, r *http.Request) {
 		if !it.running() {
 			return nil, "", fail(http.StatusConflict, "%s is already stopped", it.rec.Name)
 		}
-		return s.Monitor.svc.Stop(it.rec.Name), "Stopped " + it.rec.Name + ". Its clone and branch are kept.", nil
+		return s.Monitor.svc.Stop(it.rec.Name), core.Stopped(it.rec), nil
 	})
 }
 
