@@ -78,9 +78,30 @@ nonisolated enum WatchLink {
             self.timeout = timeout
         }
 
+        /// What the watch app asks for, and so all that the iPhone passes on.
+        private static let allowed = [
+            "GET /v1/server", "GET /v1/projects", "GET /v1/sandboxes",
+            "GET /v1/assistant", "GET /v1/assistant/images/*",
+            "POST /v1/assistant/messages", "POST /v1/assistant/answer", "POST /v1/assistant/cancel", "POST /v1/assistant/new",
+            "POST /v1/sandboxes/*/screen", "GET /v1/screens/*", "POST /v1/screens/*/input", "DELETE /v1/screens/*",
+        ].map { $0.split(separator: "/", omittingEmptySubsequences: false) }
+
+        static func allows(_ method: String, _ path: String) -> Bool {
+            let parts = "\(method) \(path.prefix { $0 != "?" })".split(separator: "/", omittingEmptySubsequences: false)
+            return allowed.contains { pattern in
+                pattern.count == parts.count && zip(pattern, parts).allSatisfy { $0 == "*" ? isName($1) : $0 == $1 }
+            }
+        }
+
+        /// Whether it stays one part of the path in a URL.
+        private static func isName(_ part: Substring) -> Bool {
+            guard let name = String(part).removingPercentEncoding else { return false }
+            return !["", ".", ".."].contains(name) && !name.contains("/") && !name.contains("\\") && !part.contains("#")
+        }
+
         init?(message: [String: Any]) {
             guard let serverID = message["id"] as? String, let method = message["method"] as? String,
-                  let path = message["path"] as? String, path.hasPrefix("/v1/") else { return nil }
+                  let path = message["path"] as? String, Self.allows(method, path) else { return nil }
             self.init(serverID: serverID, method: method, path: path, body: message["body"] as? Data,
                       timeout: message["timeout"] as? Double ?? 20)
         }

@@ -91,7 +91,12 @@ nonisolated final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Send
     // MARK: Requests
 
     private func answer(_ request: WatchLink.Request) async -> WatchLink.Response {
-        guard let client = await client(for: request.serverID) else {
+        let client = await client(for: request.serverID)
+        // Asked after finding the Mac, as that takes a while.
+        guard Self.current().0?.id == request.serverID else {
+            return .failed("Your iPhone shows another Mac now.", sent: false)
+        }
+        guard let client else {
             return .failed("Your iPhone can't reach the Mac.", sent: false)
         }
         do {
@@ -114,8 +119,8 @@ nonisolated final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Send
     }
 
     private func client(for serverID: String) async -> APIClient? {
-        guard let server = PairedServers.load().servers.first(where: { $0.id == serverID }),
-              let token = Keychain.token(for: serverID) else { return nil }
+        let (server, token) = Self.current()
+        guard let server, let token, server.id == serverID else { return nil }
         if let r = lock.withLock({ route }), r.serverID == serverID, r.token == token, r.checked.timeIntervalSinceNow > -Self.trustFor {
             return r.client
         }

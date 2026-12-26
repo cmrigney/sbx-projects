@@ -54,6 +54,8 @@ final class TerminalModel {
     var problem: String?
 
     @ObservationIgnored private var path: String?
+    /// The ID of the Mac it was opened on. Nothing goes to another.
+    @ObservationIgnored private var mac: String?
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var turns = 0
     @ObservationIgnored private var scrolling = false
@@ -86,9 +88,10 @@ final class TerminalModel {
     func run(_ name: String, cols: Int, rows: Int, on model: WatchModel) async {
         phase = .opening
         problem = nil
+        mac = model.server?.id
         while !Task.isCancelled, !(await open(name, cols: cols, rows: rows, on: model)) {}
         var rev: Int64 = 0
-        while !Task.isCancelled, let path {
+        while !Task.isCancelled, mac == model.server?.id, let path {
             do {
                 // Shorter through the iPhone, which has little time to spend
                 // in the background.
@@ -121,6 +124,7 @@ final class TerminalModel {
         }
         if let path {
             self.path = nil
+            guard mac == model.server?.id else { return }
             // The task is cancelled, and its requests with it.
             Task { await model.delete(path) }
         }
@@ -128,6 +132,10 @@ final class TerminalModel {
 
     /// Returns whether to stop trying.
     private func open(_ name: String, cols: Int, rows: Int, on model: WatchModel) async -> Bool {
+        guard mac == model.server?.id else {
+            phase = .closed("Your iPhone shows another Mac now.")
+            return true
+        }
         let escaped = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
         do {
             // Safe to repeat: a terminal nobody asks for closes by itself.
@@ -177,9 +185,11 @@ final class TerminalModel {
     private func send(_ input: Input, on model: WatchModel) {
         guard phase == .open, let path else { return }
         problem = nil
+        let mac = mac
         let before = sending
         sending = Task {
             await before?.value
+            guard mac == model.server?.id else { return }
             do {
                 let _: Accepted = try await model.post("\(path)/input", input)
             } catch {

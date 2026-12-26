@@ -91,20 +91,21 @@ struct ChatView: View {
         if let problem = model.problem {
             Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(Theme.fail)
         }
-        if let text = model.unsent {
-            Button("Send Again") { Task { await model.say(text) } }.buttonStyle(PanelButtonStyle(primary: true))
+        if model.unsent != nil {
+            Button("Send Again") { Task { await model.sendAgain() } }.buttonStyle(PanelButtonStyle(primary: true))
             Button("Discard") { model.discardUnsent() }.buttonStyle(PanelButtonStyle())
         }
     }
 
     private func composer(_ chat: Chat) -> some View {
-        HStack(spacing: 6) {
+        let mac = model.server?.id
+        return HStack(spacing: 6) {
             // The system's text input: dictation, or its keyboard and
             // Scribble. It shows the words before Done sends them.
             TextFieldLink(prompt: Text("Ask anything")) {
                 Label(chat.state.busy ? "Ask" : "Ask anything", systemImage: "mic.fill").lineLimit(1).minimumScaleFactor(0.7)
             } onSubmit: { text in
-                Task { await model.say(text) }
+                Task { await model.say(text, to: mac) }
             }
             // Out of the way of an answer or sending again.
             .buttonStyle(PanelButtonStyle(primary: chat.openAsk == nil && model.unsent == nil))

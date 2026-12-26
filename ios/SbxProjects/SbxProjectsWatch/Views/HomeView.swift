@@ -47,6 +47,10 @@ struct HomeView: View {
                 case .terminal(let name): TerminalView(name: name)
                 }
             }
+            .onChange(of: model.server?.id) { old, _ in
+                // The next Mac may have a sandbox with the same name.
+                if old != nil { path.removeAll { $0 != .assistant } }
+            }
             .task(id: path.isEmpty) {
                 // Only while the list is on screen.
                 while path.isEmpty, !Task.isCancelled {

@@ -46,8 +46,8 @@ Its own files are under `SbxProjects/SbxProjectsWatch/`. It also builds the iPho
 
 watchOS doesn't let an app like this one use WebSockets or Bonjour ([TN3135](https://developer.apple.com/documentation/technotes/tn3135-low-level-networking-on-watchos)), though the simulator does. So everything the watch does is a plain HTTPS request, and the server draws the terminal for it.
 
-Each request goes one of two ways: straight to the Mac, pinned to its certificate as on the iPhone, or as a message to the iPhone app, which wakes in the background to pass it on. On connecting the watch tries both, giving the direct way a short head start, and keeps the first that answers. The chat streams when direct and is polled through the iPhone. A request that changes something is sent once: if its answer is lost, the watch says it may have arrived and leaves sending it again to you.
+Each request goes one of two ways: straight to the Mac, pinned to its certificate as on the iPhone, or as a message to the iPhone app, which wakes in the background to pass it on. On connecting the watch tries both, giving the direct way a short head start, and keeps the first that answers. The chat streams when direct and is polled through the iPhone. A request that changes something is sent once: if its answer is lost, the watch says it may have arrived and leaves sending it again to you. Sending a chat message again reuses its ID, which the Mac takes only once.
 
-The watch uses the iPhone's token, which it asks the iPhone app for and keeps in its own Keychain.
+The watch uses the iPhone's token, which it asks the iPhone app for and keeps in its own Keychain. The iPhone passes on only the requests listed in `WatchLink.swift`, and only to the Mac it's showing, so a new kind of request from the watch has to be added there.
 
 To try it in the simulator, run the `SbxProjects` scheme on an iPhone that has a watch paired, pair it with a Mac, then run the `SbxProjectsWatch` scheme on that watch. The simulator can't show whether a real watch reaches your Mac.

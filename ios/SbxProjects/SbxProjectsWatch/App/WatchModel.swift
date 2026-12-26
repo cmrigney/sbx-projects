@@ -44,12 +44,18 @@ final class WatchModel {
     private(set) var listed = false
     /// A message that didn't get through, or may not have, to send again.
     private(set) var unsent: String?
+    /// The ID it was sent with. The Mac takes a message with an ID it has
+    /// seen only once.
+    private var unsentID: String?
     /// What went wrong with the last thing asked for.
     var problem: String?
 
     private var token: String?
     /// The digest of the token the iPhone has, when it isn't the one here.
     private var wanted: String?
+    /// Goes up when the Mac shown or its token changes, so what was asked for
+    /// before isn't used after.
+    private var epoch = 0
     private let phone = PhoneLink()
     private var runner: Task<Void, Never>?
     private var follower: Task<Void, Error>?
@@ -97,6 +103,12 @@ final class WatchModel {
                     PairedServers.save([s], current: s.id)
                 }
             } else {
+                if s.id != server?.id {
+                    // Nothing more goes to the Mac shown until now, even if
+                    // the iPhone can't be asked for the new one's token yet.
+                    forget()
+                    phase = .connecting
+                }
                 wanted = digest
                 follower?.cancel()
             }
@@ -109,6 +121,7 @@ final class WatchModel {
         server = nil
         token = nil
         wanted = nil
+        epoch += 1
         clear()
     }
 
@@ -120,15 +133,21 @@ final class WatchModel {
         projects = []
         sandboxes = []
         listed = false
-        unsent = nil
+        problem = nil
+        discardUnsent()
         streamFails = false
     }
 
     /// Gets the Mac the iPhone shows, and its token.
     private func fetchCredentials() async -> Bool {
-        guard let answer = try? await phone.credentials() else { return false }
-        if answer.server.id != server?.id {
+        let asked = epoch
+        // The iPhone may have changed its mind while this waited.
+        guard let answer = try? await phone.credentials(), asked == epoch else { return false }
+        if let server, answer.server.id != server.id {
             forget()
+        } else if answer.token != token {
+            route = nil // it carries the old token
+            epoch += 1
         }
         Keychain.setToken(answer.token, for: answer.server.id)
         PairedServers.save([answer.server], current: answer.server.id)
@@ -171,8 +190,10 @@ final class WatchModel {
             }
             if route == nil {
                 if phase == .live { phase = .connecting }
+                let asked = epoch
                 let found = await findRoute()
                 if Task.isCancelled { return }
+                if asked != epoch { continue }
                 guard let found else {
                     phase = .offline("Can't reach \(server?.name ?? "your Mac"), by itself or through your iPhone.")
                     try? await Task.sleep(for: .seconds(4))
@@ -192,7 +213,7 @@ final class WatchModel {
                 if token == old {
                     phase = .signedOut(message)
                     try? await Task.sleep(for: .seconds(5))
-                } else {
+                } else if token != nil {
                     phase = .live
                 }
                 continue
@@ -240,6 +261,7 @@ final class WatchModel {
     /// Sends one request, once.
     private func send(_ method: String, _ path: String, body: Data? = nil, timeout: TimeInterval) async throws -> Data {
         guard let route, let server else { throw LinkError.notSent("Not connected to your Mac yet.") }
+        let asked = epoch
         let answer: (status: Int, data: Data)
         do {
             switch route {
@@ -249,11 +271,13 @@ final class WatchModel {
                 answer = try await phone.send(WatchLink.Request(serverID: server.id, method: method, path: path, body: body, timeout: timeout))
             }
         } catch {
-            if !(error is CancellationError), (error as? URLError)?.code != .cancelled {
+            if asked == epoch, !(error is CancellationError), (error as? URLError)?.code != .cancelled {
                 follower?.cancel() // and look for another way
             }
             throw Self.linkError(error)
         }
+        // An answer from another Mac says nothing about this one.
+        guard self.server?.id == server.id else { throw CancellationError() }
         try APIClient.check(status: answer.status, data: answer.data)
         return answer.data
     }
@@ -325,6 +349,7 @@ final class WatchModel {
         var heard = false
         let reader = Task {
             for try await event in client.chatEvents() {
+                try Task.checkCancellation()
                 heard = true
                 show(event)
             }
@@ -362,29 +387,51 @@ final class WatchModel {
     }
 
     private struct Accepted: Decodable {}
-    private struct Message: Encodable { let text: String }
+    private struct Message: Encodable {
+        let text: String
+        let id: String
+    }
     private struct Answer: Encodable {
         let item: Int64
         let option: String
     }
     private struct Nothing: Encodable {}
 
-    func say(_ text: String) async {
+    /// Says something to the assistant of the Mac that was shown when the
+    /// user began to.
+    func say(_ text: String, to mac: String?) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        unsent = nil
-        problem = nil
+        let id = UUID().uuidString
+        guard mac == server?.id else {
+            (unsent, unsentID) = (text, id)
+            problem = "Your iPhone shows another Mac now, so this wasn't sent."
+            return
+        }
+        await say(text, id: id)
+    }
+
+    func sendAgain() async {
+        guard let unsent, let unsentID else { return }
+        await say(unsent, id: unsentID)
+    }
+
+    private func say(_ text: String, id: String) async {
+        discardUnsent()
+        let mac = server?.id
         do {
-            let _: Accepted = try await post("/v1/assistant/messages", Message(text: text))
+            let _: Accepted = try await post("/v1/assistant/messages", Message(text: text, id: id))
             nudged = true
         } catch {
-            unsent = text
+            guard mac == server?.id else { return } // it was for another Mac
+            (unsent, unsentID) = (text, id)
             problem = Self.explain(error, uncertain: "It may have arrived. Check the chat before sending it again.")
         }
     }
 
     func discardUnsent() {
         unsent = nil
+        unsentID = nil
         problem = nil
     }
 
@@ -399,11 +446,13 @@ final class WatchModel {
     @discardableResult
     private func act(_ path: String, _ body: some Encodable) async -> Bool {
         problem = nil
+        let mac = server?.id
         do {
             let _: Accepted = try await post(path, body)
             nudged = true
             return true
         } catch {
+            guard mac == server?.id else { return false }
             problem = Self.explain(error, uncertain: "It may have worked. Check the chat before trying again.")
             return false
         }
