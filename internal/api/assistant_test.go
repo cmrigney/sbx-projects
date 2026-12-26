@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -742,4 +743,57 @@ func TestAssistantTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	readUntil(t, dial("&shell=1"), "sbx exec -it "+assistant.SandboxName)
+}
+
+// A device that lost the answer to a message sends it again, maybe by
+// another way and while the first is still coming.
+func TestAssistantTakesARepeatedMessageOnce(t *testing.T) {
+	f, _ := withChat(t, nil)
+	said := func(text string) func(assistant.Event) bool {
+		return func(ev assistant.Event) bool {
+			return slices.ContainsFunc(ev.Items, func(it assistant.Item) bool { return it.Kind == assistant.KindUser && it.Text == text })
+		}
+	}
+	count := func(ev assistant.Event, text string) (n int) {
+		for _, it := range ev.Items {
+			if it.Kind == assistant.KindUser && it.Text == text {
+				n++
+			}
+		}
+		return n
+	}
+	send := func(body string, want int) {
+		t.Helper()
+		if st := f.do(t, "POST", "/v1/assistant/messages", body, nil); st != want {
+			t.Fatalf("%s: %d", body, st)
+		}
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { send(`{"text":"once","id":"a"}`, http.StatusAccepted) })
+	}
+	wg.Wait()
+	// One that was refused wasn't taken, so its ID can be used again.
+	send(`{"text":" ","id":"b"}`, http.StatusBadRequest)
+	send(`{"text":"after refusal","id":"b"}`, http.StatusAccepted)
+	// The same words are no repeat with another ID, or none.
+	send(`{"text":"twice","id":"c"}`, http.StatusAccepted)
+	send(`{"text":"twice","id":"d"}`, http.StatusAccepted)
+	send(`{"text":"plain"}`, http.StatusAccepted)
+	send(`{"text":"plain"}`, http.StatusAccepted)
+	send(`{"text":"last"}`, http.StatusAccepted)
+	ev := f.chatUntil(t, said("last"))
+	for text, want := range map[string]int{"once": 1, "after refusal": 1, "twice": 2, "plain": 2} {
+		if n := count(ev, text); n != want {
+			t.Errorf("%q is in the chat %d times, not %d", text, n, want)
+		}
+	}
+	// In a new chat it's sent again, as it isn't there.
+	send(`{"text":"moved","id":"e"}`, http.StatusAccepted)
+	f.chatUntil(t, said("moved"))
+	f.do(t, "POST", "/v1/assistant/new", "", nil)
+	f.chatUntil(t, func(ev assistant.Event) bool { return ev.State.Chat > 1 && !said("moved")(ev) })
+	send(`{"text":"moved","id":"e"}`, http.StatusAccepted)
+	f.chatUntil(t, said("moved"))
+	send(`{"text":"x","id":"`+strings.Repeat("a", 101)+`"}`, http.StatusBadRequest)
 }

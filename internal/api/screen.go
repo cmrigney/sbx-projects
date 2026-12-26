@@ -40,6 +40,9 @@ var (
 	screenIdle = time.Minute
 	// screenSettle lets a redraw finish before it's sent.
 	screenSettle = 40 * time.Millisecond
+	// screenEnds is how long a program that let go of the terminal has to
+	// end, and say how, before the screen closes without it.
+	screenEnds = time.Second
 )
 
 // The statuses of a ScreenView.
@@ -91,6 +94,7 @@ type screens struct {
 }
 
 type screen struct {
+	id     string
 	device string
 	since  time.Time
 	cancel context.CancelFunc
@@ -126,10 +130,10 @@ func (s *Server) screenRoutes(auth func(string, http.HandlerFunc)) {
 			}
 		}
 	}
-	auth("GET /v1/screens/{id}", with(showScreen))
+	auth("GET /v1/screens/{id}", with(s.showScreen))
 	auth("POST /v1/screens/{id}/input", with(screenInput))
 	auth("DELETE /v1/screens/{id}", with(func(sc *screen, w http.ResponseWriter, r *http.Request) error {
-		sc.cancel()
+		s.screens.close(sc)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return nil
 	}))
@@ -153,24 +157,30 @@ func (s *Server) openScreen(w http.ResponseWriter, r *http.Request) {
 	device, _ := r.Context().Value(deviceKey{}).(string)
 	// It outlives this request.
 	ctx, cancel := context.WithCancel(context.Background())
-	sc := &screen{device: device, since: time.Now(), cancel: cancel, idle: time.AfterFunc(screenIdle, cancel),
+	sc := &screen{id: randomHex(16), device: device, since: time.Now(), cancel: cancel,
 		em: cvt.NewEmulator(req.Cols, req.Rows), rev: 1, changed: make(chan struct{}), status: screenStarting}
-	id := randomHex(16)
-	s.screens.add(id, sc)
+	sc.idle = time.AfterFunc(screenIdle, func() { s.screens.close(sc) })
+	s.screens.add(sc)
 	go func() {
 		s.runScreen(ctx, sc, r.PathValue("name"), req.Cols, req.Rows)
 		// Keep saying why it closed until the watch stops asking or leaves.
 		<-ctx.Done()
 		sc.idle.Stop()
-		s.screens.mu.Lock()
-		delete(s.screens.open, id)
-		s.screens.mu.Unlock()
 		_ = sc.em.Close()
 	}()
-	writeJSON(w, http.StatusCreated, map[string]string{"id": id})
+	writeJSON(w, http.StatusCreated, map[string]string{"id": sc.id})
 }
 
-func (ss *screens) add(id string, sc *screen) {
+// close lets go of a screen at once. Its program is ended after, which can
+// take a few seconds.
+func (ss *screens) close(sc *screen) {
+	ss.mu.Lock()
+	delete(ss.open, sc.id)
+	ss.mu.Unlock()
+	sc.cancel()
+}
+
+func (ss *screens) add(sc *screen) {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.open == nil {
@@ -188,9 +198,10 @@ func (ss *screens) add(id string, sc *screen) {
 		}
 	}
 	if n >= maxScreens {
+		delete(ss.open, oldest.id)
 		oldest.cancel()
 	}
-	ss.open[id] = sc
+	ss.open[sc.id] = sc
 }
 
 // runScreen keeps the screen attached until the session or ctx ends.
@@ -253,21 +264,29 @@ func (s *Server) runScreen(ctx context.Context, sc *screen, name string, cols, r
 	}()
 	recheck := time.NewTicker(recheckEvery)
 	defer recheck.Stop()
+	// Set once there's no more output.
+	var exited <-chan error
+	var gaveUp <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-recheck.C:
 			if !s.Devices.Has(sc.device) {
-				sc.cancel()
+				s.screens.close(sc)
 				return
 			}
 		case <-outDone:
+			outDone, exited, gaveUp = nil, sess.exited, time.After(screenEnds)
+		case err := <-exited:
 			message := "Detached"
-			if err := <-sess.exited; err != nil {
+			if err != nil {
 				message = "The session ended: " + err.Error()
 			}
 			sc.set(screenClosed, message)
+			return
+		case <-gaveUp:
+			sc.set(screenClosed, "Detached")
 			return
 		}
 	}
@@ -305,7 +324,7 @@ func (sc *screen) bump() {
 
 // showScreen answers with the screen once it's newer than after, or as it is
 // when wait seconds pass first.
-func showScreen(sc *screen, w http.ResponseWriter, r *http.Request) error {
+func (s *Server) showScreen(sc *screen, w http.ResponseWriter, r *http.Request) error {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 	secs, _ := strconv.Atoi(r.URL.Query().Get("wait"))
 	timeout := time.NewTimer(min(time.Duration(max(secs, 0))*time.Second, maxScreenWait))
@@ -323,7 +342,13 @@ func showScreen(sc *screen, w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 	}
-	writeJSON(w, http.StatusOK, sc.view(after))
+	v := sc.view(after)
+	// The device may have been signed out while this waited.
+	if !s.Devices.Has(sc.device) {
+		s.screens.close(sc)
+		return s.errSignedOut()
+	}
+	writeJSON(w, http.StatusOK, v)
 	return nil
 }
 

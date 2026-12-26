@@ -324,7 +324,7 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `GET /v1/options?project=ID` | Agents, models, reasoning levels, MCP servers and the project's defaults for that form |
 | `POST /v1/projects` `{"name", "cloneUrl", "publish", "task"}` | Start a project in the projects folder, empty or cloned, and its first sandbox when there's a task. It answers once the project exists. Devices only name the project, never a path |
 | `GET /v1/assistant`, `GET /v1/assistant/events` | The chat with the assistant, and its change stream: a `snapshot`, then a `change` with the items that changed |
-| `POST /v1/assistant/messages` `{"text", "sandbox"}` | Say something to it, with the sandbox open in the app if any. Send a `multipart/form-data` body with `text`, `sandbox` and `file` parts to attach files. This and the next three rows answer 202; what comes of them arrives on the stream |
+| `POST /v1/assistant/messages` `{"text", "sandbox"}` | Say something to it, with the sandbox open in the app if any. Send a `multipart/form-data` body with `text`, `sandbox` and `file` parts to attach files. JSON can also have an `id` of the device's own for the message, so that sending it again after a lost answer says it only once. This and the next three rows answer 202; what comes of them arrives on the stream |
 | `POST /v1/assistant/answer` `{"item", "option"}` | Answer a question it asked |
 | `POST /v1/assistant/cancel`, `…/new` | Stop it, and start a new chat |
 | `POST /v1/assistant/settings` `{"model", "limit"}` | Change its model, or how many of its sandboxes may run at once |

@@ -3,7 +3,9 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -228,4 +230,73 @@ func TestScreenIsLetGo(t *testing.T) {
 
 	screenIdle = 100 * time.Millisecond
 	f.screenGone(t, f.openScreen(t, "claude-a"))
+}
+
+// openCount is how many screens the server has open.
+func (f *fixture) openCount() int {
+	f.srvHandler.screens.mu.Lock()
+	defer f.srvHandler.screens.mu.Unlock()
+	return len(f.srvHandler.screens.open)
+}
+
+// A program can let go of the terminal and keep running. There's nothing
+// left to show or type to then.
+func TestScreenClosesWhenItsProgramLetsGoOfTheTerminal(t *testing.T) {
+	f := screenFixture(t, `trap '' HUP; printf ready; exec sleep 20 </dev/null >/dev/null 2>&1`)
+	path := f.openScreen(t, "claude-a")
+	f.screenUntil(t, path, func(v ScreenView) bool { return v.Status == screenClosed })
+	if st := f.do(t, "POST", path+"/input", `{"key":"enter"}`, nil); st != http.StatusConflict {
+		t.Fatalf("typing to nothing: %d", st)
+	}
+	f.do(t, "DELETE", path, "", nil)
+	f.screenGone(t, path)
+}
+
+// Ending the attach client can take seconds, which must not leave closed
+// screens around or let more than maxScreens be open.
+func TestScreenLimitHoldsWhileOthersEnd(t *testing.T) {
+	f := screenFixture(t, `trap '' HUP; printf ready; exec sleep 5`)
+	var path string
+	for range 3 * maxScreens {
+		path = f.openScreen(t, "claude-a")
+		if n := f.openCount(); n > maxScreens {
+			t.Fatalf("%d screens are open", n)
+		}
+	}
+	f.screenUntil(t, path, shows("ready"))
+	f.do(t, "DELETE", path, "", nil)
+	if st := f.do(t, "GET", path, "", nil); st != http.StatusNotFound {
+		t.Fatalf("a closed screen answers %d", st)
+	}
+}
+
+func TestScreenShowsNothingAfterItsDeviceIsRemoved(t *testing.T) {
+	// The regular check would close it first.
+	old := recheckEvery
+	recheckEvery = time.Hour
+	t.Cleanup(func() { recheckEvery = old })
+
+	flag := filepath.Join(t.TempDir(), "go")
+	f := screenFixture(t, `printf ready; while [ ! -e '`+flag+`' ]; do sleep 0.05; done; printf secret; exec sleep 5`)
+	path := f.openScreen(t, "claude-a")
+	f.screenUntil(t, path, shows("ready"))
+	time.Sleep(1200 * time.Millisecond) // past the redraw after SyncTimeout
+	var v ScreenView
+	f.do(t, "GET", path, "", &v)
+
+	status, got := make(chan int, 1), ScreenView{}
+	go func() { status <- f.do(t, "GET", fmt.Sprintf("%s?after=%d&wait=5", path, v.Rev), "", &got) }()
+	time.Sleep(200 * time.Millisecond)
+	for _, d := range f.devs.List() {
+		if _, err := f.devs.Remove(d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(flag, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := <-status; st != http.StatusUnauthorized || got.Lines != nil {
+		t.Fatalf("a removed device got %d:\n%s", st, screenText(got))
+	}
+	f.screenGone(t, path)
 }
