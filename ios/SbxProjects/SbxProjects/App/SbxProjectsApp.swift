@@ -6,6 +6,10 @@ struct SbxProjectsApp: App {
     @State private var app = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
+    init() {
+        WatchRelay.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()

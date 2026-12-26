@@ -259,6 +259,26 @@ nonisolated final class APIClient: Sendable {
         try await perform(request("GET", "/v1/project-options"))
     }
 
+    /// One request and whatever comes back, for the Apple Watch app.
+    func raw(_ method: String, _ path: String, body: Data?, timeout: TimeInterval) async throws -> (status: Int, data: Data) {
+        var req = request(method, path)
+        req.timeoutInterval = timeout
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = body
+        }
+        do {
+            let (data, response) = try await session.data(for: req)
+            guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
+            return (http.statusCode, data)
+        } catch {
+            throw mapError(error)
+        }
+    }
+
+    // watchOS allows apps HTTP requests but no WebSockets, though its
+    // simulator does (Apple's TN3135). The watch app uses /v1/screens.
+    #if !os(watchOS)
     /// Opens the agent's terminal, as Enter attaches to it in the TUI, or
     /// with `shell` a shell in the sandbox, as $ opens one.
     /// Output arrives as binary frames; send keystrokes as binary frames and
@@ -273,6 +293,7 @@ nonisolated final class APIClient: Sendable {
         req.timeoutInterval = 90
         return session.webSocketTask(with: req)
     }
+    #endif
 
     static let terminalProtocol = "sbxp-terminal"
 
@@ -392,15 +413,20 @@ nonisolated final class APIClient: Sendable {
 
     private func check(_ response: URLResponse, data: Data?) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
-        guard !(200..<300).contains(http.statusCode) else { return }
-        var message = HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+        try Self.check(status: http.statusCode, data: data, paired: token != nil)
+    }
+
+    /// Throws the Mac's error, if that's what it answered with.
+    static func check(status: Int, data: Data?, paired: Bool = true) throws {
+        guard !(200..<300).contains(status) else { return }
+        var message = HTTPURLResponse.localizedString(forStatusCode: status)
         if let data, let body = try? JSONDecoder().decode([String: String].self, from: data), let m = body["error"] {
             message = m
         }
-        if http.statusCode == 401 && token != nil {
+        if status == 401 && paired {
             throw APIError.signedOut(message)
         }
-        throw APIError.server(status: http.statusCode, message: message)
+        throw APIError.server(status: status, message: message)
     }
 
     private func mapError(_ error: Error) -> Error {
@@ -414,7 +440,7 @@ nonisolated final class APIClient: Sendable {
         name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
     }
 
-    private static func decoder() -> JSONDecoder {
+    static func decoder() -> JSONDecoder {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .secondsSince1970
         return d

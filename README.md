@@ -236,6 +236,15 @@ To try it, build the app from [`ios/`](ios/README.md) in Xcode, then run the API
 
 Your phone and Mac need to be on the same network. Drop `--demo` to use your real projects.
 
+### On an Apple Watch
+
+The iPhone app comes with an Apple Watch app, mostly for talking to [the assistant](#ask-the-assistant) from your wrist:
+
+- It opens on the same chat as everywhere else. Tap **Ask anything** and dictate, or use the watch's keyboard; **Done** sends it. Follow its steps and replies, tap an answer when it asks you something, stop it, or start a new chat.
+- Go back for your sandboxes, in the dashboard's groups. Tap one to attach to its agent's terminal. The microphone types what you say without pressing Enter, as on the Wio Terminal, so you can read it first. The Digital Crown scrolls, and **…** goes through the arrows, Tab, Shift+Tab, Ctrl+C and Delete. Going back detaches; the agent keeps running.
+
+There's nothing to pair: the watch gets the Mac your iPhone app is showing, and its sign-in, from the iPhone. It talks to the Mac directly when it can, such as at home on Wi-Fi, and through the iPhone app otherwise, which is slower. Signing the iPhone out with `devices rm` signs its watch out too. Attaching files, creating sandboxes by hand and diffs stay on the iPhone.
+
 ### Away from home, over Tailscale
 
 With [Tailscale](https://tailscale.com) on both the Mac and the phone, the app reaches your Mac from anywhere. When Tailscale is running on the Mac, `sbx-projects api` lists its Tailscale address and MagicDNS name after its LAN addresses, and puts them all in the QR code. It finds them with the `tailscale` command, or inside the Mac app from Tailscale, which doesn't put that command on your `PATH`.

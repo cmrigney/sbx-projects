@@ -1,5 +1,7 @@
 import Foundation
+#if !os(watchOS)
 import Network
+#endif
 import Security
 
 /// A Mac this iPhone is paired with. The token lives in the Keychain;
@@ -242,6 +244,8 @@ nonisolated struct PairingLink: Sendable {
     }
 }
 
+// watchOS allows apps no Bonjour. The iPhone tells the watch where the Mac is.
+#if !os(watchOS)
 /// Finds Macs running sbx-projects api on the local network.
 @MainActor @Observable
 final class MacBrowser {
@@ -349,6 +353,7 @@ final class MacBrowser {
         }
     }
 }
+#endif
 
 /// Runs a closure at most once, from any thread.
 nonisolated final class Once: @unchecked Sendable {

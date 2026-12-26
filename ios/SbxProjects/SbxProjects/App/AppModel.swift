@@ -368,6 +368,7 @@ final class AppModel {
 
     private func save() {
         PairedServers.save(servers, current: server?.id)
+        WatchRelay.shared.push()
     }
 
     // MARK: Reads
