@@ -50,6 +50,8 @@ type Server struct {
 
 	// making holds one new project at a time.
 	making sync.Mutex
+	// screens are the terminals drawn here for the Apple Watch.
+	screens screens
 }
 
 func (s *Server) Handler() http.Handler {
@@ -66,6 +68,7 @@ func (s *Server) Handler() http.Handler {
 	auth := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	auth("GET /v1/events", s.events)
 	s.chatRoutes(auth)
+	s.screenRoutes(auth)
 	s.routes(auth)
 	return mux
 }

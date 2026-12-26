@@ -321,4 +321,8 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `POST /v1/assistant/settings` `{"model", "limit"}` | Change its model, or how many of its sandboxes may run at once |
 | `GET /v1/assistant/images/{id}` | A picture in the chat, from the `image` of an `image` item. Answers 404 once it isn't kept anymore |
 | `GET /v1/assistant/terminal?cols=&rows=` | The chat drawn as a terminal, over a WebSocket like a sandbox's. With `&shell=1`, a shell in its sandbox |
+| `POST /v1/sandboxes/{name}/screen` `{"cols", "rows"}` | Attach to the agent's session and have the server draw it, for clients that can't hold a WebSocket open, such as the Apple Watch. Answers with an `id`. It closes after a minute without requests |
+| `GET /v1/screens/{id}?after=&wait=` | The whole screen as runs of styled text, once it's newer than revision `after` or `wait` seconds (up to 25) have passed |
+| `POST /v1/screens/{id}/input` | One of `{"text"}`, typed without Enter; `{"key"}`, such as `enter`, `esc` or `ctrl-c`; or `{"scroll"}`, in turns of the mouse wheel, up when positive |
+| `DELETE /v1/screens/{id}` | Detach |
 | `GET /v1/project-options` | Where new projects go, and whether `gh` on the Mac can publish them |
