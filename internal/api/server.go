@@ -50,6 +50,10 @@ type Server struct {
 
 	// making holds one new project at a time.
 	making sync.Mutex
+	// screens are the terminals drawn here for the Apple Watch.
+	screens screens
+	// said keeps a message to the assistant from being taken twice.
+	said onceEach
 }
 
 func (s *Server) Handler() http.Handler {
@@ -66,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	auth := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.auth(h)) }
 	auth("GET /v1/events", s.events)
 	s.chatRoutes(auth)
+	s.screenRoutes(auth)
 	s.routes(auth)
 	return mux
 }
@@ -139,11 +144,15 @@ func (s *Server) auth(h http.HandlerFunc) http.Handler {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		dev, ok := s.Devices.Authenticate(token)
 		if !ok {
-			writeErr(w, fail(http.StatusUnauthorized, "This device isn't paired with %s. Pair it again with sbx-projects api --pair.", s.Name))
+			writeErr(w, s.errSignedOut())
 			return
 		}
 		h(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, dev.ID)))
 	})
+}
+
+func (s *Server) errSignedOut() error {
+	return fail(http.StatusUnauthorized, "This device isn't paired with %s. Pair it again with sbx-projects api --pair.", s.Name)
 }
 
 // deviceKey holds the ID of the device a request authenticated as.

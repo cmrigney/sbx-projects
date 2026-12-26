@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cmrigney/sbx-projects/internal/assistant"
@@ -65,6 +67,9 @@ func (s *Server) chatRoutes(auth func(string, http.HandlerFunc)) {
 			// Sandbox and ProjectID are what the app has open, if anything.
 			Sandbox   string `json:"sandbox"`
 			ProjectID int64  `json:"projectId"`
+			// ID is the device's own for this message. With one, sending the
+			// message again after losing the answer says it only once.
+			ID string `json:"id"`
 		}
 		up := &upload{}
 		if isForm(r) {
@@ -76,11 +81,22 @@ func (s *Server) chatRoutes(auth func(string, http.HandlerFunc)) {
 		} else if err := readJSON(r, &req); err != nil {
 			return err
 		}
+		if len(req.ID) > 100 {
+			return fail(http.StatusBadRequest, "The message's ID is too long")
+		}
 		files := assistant.Upload{Dir: up.dir}
 		for _, f := range up.files {
 			files.Names = append(files.Names, filepath.Base(f))
 		}
-		err := s.Chat.Send(req.Text, s.viewing(req.Sandbox, req.ProjectID), files)
+		send := func() error { return s.Chat.Send(req.Text, s.viewing(req.Sandbox, req.ProjectID), files) }
+		var err error
+		if req.ID == "" {
+			err = send()
+		} else {
+			// A new chat doesn't have it, so there it's no repeat.
+			device, _ := r.Context().Value(deviceKey{}).(string)
+			err = s.said.do(fmt.Sprintf("%s %d %s", device, s.Chat.Snapshot().State.Chat, req.ID), send)
+		}
 		if err != nil {
 			up.remove()
 		}
@@ -175,4 +191,29 @@ func (s *Server) chatEvents(w http.ResponseWriter, r *http.Request) error {
 			return nil
 		}
 	}
+}
+
+// onceEach does each of the last maxOnce things it's given once. It forgets
+// them when the server restarts. The zero value is ready to use.
+type onceEach struct {
+	mu   sync.Mutex
+	done []string
+}
+
+const maxOnce = 200
+
+// do calls f unless that has succeeded for key. A repeat waits for a call
+// that's under way.
+func (o *onceEach) do(key string, f func() error) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if slices.Contains(o.done, key) {
+		return nil
+	}
+	if err := f(); err != nil {
+		return err
+	}
+	o.done = append(o.done, key)
+	o.done = o.done[max(0, len(o.done)-maxOnce):]
+	return nil
 }

@@ -236,6 +236,15 @@ To try it, build the app from [`ios/`](ios/README.md) in Xcode, then run the API
 
 Your phone and Mac need to be on the same network. Drop `--demo` to use your real projects.
 
+### On an Apple Watch
+
+The iPhone app comes with an Apple Watch app, mostly for talking to [the assistant](#ask-the-assistant) from your wrist:
+
+- It opens on the same chat as everywhere else. Tap **Ask anything** and dictate, or use the watch's keyboard; **Done** sends it. Follow its steps and replies, tap an answer when it asks you something, stop it, or start a new chat.
+- Go back for your sandboxes, in the dashboard's groups. Tap one to attach to its agent's terminal. The microphone types what you say without pressing Enter, as on the Wio Terminal, so you can read it first. The Digital Crown scrolls, and **…** goes through the arrows, Tab, Shift+Tab, Ctrl+C and Delete. Going back detaches; the agent keeps running.
+
+There's nothing to pair: the watch gets the Mac your iPhone app is showing, and its sign-in, from the iPhone. It talks to the Mac directly when it can, such as at home on Wi-Fi, and through the iPhone app otherwise, which is slower. Signing the iPhone out with `devices rm` signs its watch out too. Attaching files, creating sandboxes by hand and diffs stay on the iPhone.
+
 ### Away from home, over Tailscale
 
 With [Tailscale](https://tailscale.com) on both the Mac and the phone, the app reaches your Mac from anywhere. When Tailscale is running on the Mac, `sbx-projects api` lists its Tailscale address and MagicDNS name after its LAN addresses, and puts them all in the QR code. It finds them with the `tailscale` command, or inside the Mac app from Tailscale, which doesn't put that command on your `PATH`.
@@ -315,10 +324,14 @@ The TUI and the API can run at once. Each probes running sandboxes on its own, a
 | `GET /v1/options?project=ID` | Agents, models, reasoning levels, MCP servers and the project's defaults for that form |
 | `POST /v1/projects` `{"name", "cloneUrl", "publish", "task"}` | Start a project in the projects folder, empty or cloned, and its first sandbox when there's a task. It answers once the project exists. Devices only name the project, never a path |
 | `GET /v1/assistant`, `GET /v1/assistant/events` | The chat with the assistant, and its change stream: a `snapshot`, then a `change` with the items that changed |
-| `POST /v1/assistant/messages` `{"text", "sandbox"}` | Say something to it, with the sandbox open in the app if any. Send a `multipart/form-data` body with `text`, `sandbox` and `file` parts to attach files. This and the next three rows answer 202; what comes of them arrives on the stream |
+| `POST /v1/assistant/messages` `{"text", "sandbox"}` | Say something to it, with the sandbox open in the app if any. Send a `multipart/form-data` body with `text`, `sandbox` and `file` parts to attach files. JSON can also have an `id` of the device's own for the message, so that sending it again after a lost answer says it only once. This and the next three rows answer 202; what comes of them arrives on the stream |
 | `POST /v1/assistant/answer` `{"item", "option"}` | Answer a question it asked |
 | `POST /v1/assistant/cancel`, `…/new` | Stop it, and start a new chat |
 | `POST /v1/assistant/settings` `{"model", "limit"}` | Change its model, or how many of its sandboxes may run at once |
 | `GET /v1/assistant/images/{id}` | A picture in the chat, from the `image` of an `image` item. Answers 404 once it isn't kept anymore |
 | `GET /v1/assistant/terminal?cols=&rows=` | The chat drawn as a terminal, over a WebSocket like a sandbox's. With `&shell=1`, a shell in its sandbox |
+| `POST /v1/sandboxes/{name}/screen` `{"cols", "rows"}` | Attach to the agent's session and have the server draw it, for clients that can't hold a WebSocket open, such as the Apple Watch. Answers with an `id`. It closes after a minute without requests |
+| `GET /v1/screens/{id}?after=&wait=` | The whole screen as runs of styled text, once it's newer than revision `after` or `wait` seconds (up to 25) have passed |
+| `POST /v1/screens/{id}/input` | One of `{"text"}`, typed without Enter; `{"key"}`, such as `enter`, `esc` or `ctrl-c`; or `{"scroll"}`, in turns of the mouse wheel, up when positive |
+| `DELETE /v1/screens/{id}` | Detach |
 | `GET /v1/project-options` | Where new projects go, and whether `gh` on the Mac can publish them |
